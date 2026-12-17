@@ -533,6 +533,7 @@ def main_menu_markup() -> dict:
                 {"text": "🆕 أحدث المسلسلات", "callback_data": "list_series_0"},
             ],
             [
+                [{"text": "🎲 اقتراح عشوائي", "callback_data": "rnd_start"}],
                 {"text": "🔔 متابعاتي", "callback_data": "my_subs_0"},
             ],
         ]
@@ -724,7 +725,7 @@ def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
 # ==========================================
 # عرض الكروت (الأساسي أولاً ثم TMDB، بدون ID)
 # ==========================================
-def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home"):
+def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_action_btn: dict = None):
     rows = sb_get(f"/movies?id=eq.{movie_id}&limit=1")
     if not rows:
         send_message(
@@ -793,6 +794,9 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home"):
         }
     ])
 
+    if extra_action_btn:
+        buttons.append([extra_action_btn])
+
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
@@ -805,7 +809,13 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home"):
         send_message(chat_id, caption, reply_markup={"inline_keyboard": buttons})
 
 
-def send_series_card(chat_id: int, series_id: int, back_cb: str = "home", message_id: int = None):
+def send_series_card(
+    chat_id: int,
+    series_id: int,
+    back_cb: str = "home",
+    message_id: int = None,
+    extra_action_btn: dict = None,
+):
     rows = sb_get(f"/series?id=eq.{series_id}&limit=1")
     if not rows:
         send_message(
@@ -887,6 +897,9 @@ def send_series_card(chat_id: int, series_id: int, back_cb: str = "home", messag
         }
     ])
 
+    if extra_action_btn:
+        buttons.append([extra_action_btn])
+
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
@@ -897,7 +910,6 @@ def send_series_card(chat_id: int, series_id: int, back_cb: str = "home", messag
         send_photo(chat_id, poster, caption, reply_markup={"inline_keyboard": buttons})
     else:
         send_message(chat_id, caption, reply_markup={"inline_keyboard": buttons}, message_id=message_id)
-
 
 def send_season_episodes(chat_id: int, series_id: int, season_num: int, page: int = 0, message_id: int = None):
     offset = page * PAGE_SIZE
@@ -1041,7 +1053,219 @@ def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_
         reply_markup=markup,
         message_id=message_id,
     )
-    
+
+
+import random
+
+RANDOM_GENRES = [
+    ("رعب", "Horror"),
+    ("أكشن", "Action"),
+    ("كوميدي", "Comedy"),
+    ("دراما", "Drama"),
+    ("خيال علمي", "Sci-Fi"),
+    ("غموض", "Mystery"),
+    ("رومانسي", "Romance"),
+    ("جريمة", "Crime"),
+]
+
+
+def _extract_rating_num(row: dict) -> float:
+    raw = pick_basic_or_tmdb(
+        row,
+        basic_keys=["rate", "rating", "imdb_rating"],
+        tmdb_keys=["tmdb_rating", "vote_average"],
+        default=None,
+    )
+    if raw is None:
+        return -1.0
+    try:
+        cleaned = str(raw).split("/")[0].strip()
+        return float(cleaned)
+    except (ValueError, TypeError):
+        return -1.0
+
+
+def _matches_genre(row: dict, genre_en: str) -> bool:
+    if not genre_en or genre_en == "any":
+        return True
+    val = pick_basic_or_tmdb(
+        row,
+        basic_keys=["category", "genre", "genres"],
+        tmdb_keys=["genres", "genre_names"],
+        default="",
+    )
+    if isinstance(val, list):
+        haystack = " ".join(str(x) for x in val).lower()
+    else:
+        haystack = str(val).lower()
+    return genre_en.lower() in haystack
+
+
+def show_random_type_menu(chat_id: int, message_id: int = None):
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {"text": "🎬 فيلم", "callback_data": "rnd_type_movie"},
+                {"text": "📺 مسلسل", "callback_data": "rnd_type_series"},
+            ],
+            [
+                {"text": "🎲 أي نوع (فيلم أو مسلسل)", "callback_data": "rnd_type_any"},
+            ],
+            [
+                {"text": "🔙 القائمة الرئيسية", "callback_data": "home"},
+            ],
+        ]
+    }
+    send_message(
+        chat_id,
+        "🎲 <b>اقتراح عشوائي ذكي</b>\nأولاً، اختر النوع اللي حابب تقترح منه:",
+        reply_markup=keyboard,
+        message_id=message_id,
+    )
+
+
+def show_random_genre_menu(chat_id: int, media_kind: str, message_id: int = None):
+    rows = []
+    temp_row = []
+    for label_ar, genre_en in RANDOM_GENRES:
+        temp_row.append(
+            {"text": label_ar, "callback_data": f"rnd_gen_{media_kind}_{genre_en}"}
+        )
+        if len(temp_row) == 2:
+            rows.append(temp_row)
+            temp_row = []
+    if temp_row:
+        rows.append(temp_row)
+
+    rows.append([{"text": "🎲 أي تصنيف", "callback_data": f"rnd_gen_{media_kind}_any"}])
+    rows.append([{"text": "🔙 رجوع لاختيار النوع", "callback_data": "rnd_start"}])
+
+    kind_ar = "فيلم" if media_kind == "movie" else "مسلسل" if media_kind == "series" else "أي نوع"
+    send_message(
+        chat_id,
+        f"🎭 <b>النوع:</b> {kind_ar}\nثانياً، اختر التصنيف المطلوب:",
+        reply_markup={"inline_keyboard": rows},
+        message_id=message_id,
+    )
+
+
+def show_random_rating_menu(chat_id: int, media_kind: str, genre_en: str, message_id: int = None):
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "⭐ تقييم مرتفع",
+                    "callback_data": f"rnd_pick_{media_kind}_{genre_en}_high",
+                },
+                {
+                    "text": "📉 تقييم منخفض",
+                    "callback_data": f"rnd_pick_{media_kind}_{genre_en}_low",
+                },
+            ],
+            [
+                {
+                    "text": "🎲 أي تقييم",
+                    "callback_data": f"rnd_pick_{media_kind}_{genre_en}_any",
+                },
+            ],
+            [
+                {
+                    "text": "🔙 رجوع للتصنيفات",
+                    "callback_data": f"rnd_type_{media_kind}",
+                },
+            ],
+        ]
+    }
+    send_message(
+        chat_id,
+        "⭐ <b>ثالثاً، حدد مستوى التقييم:</b>",
+        reply_markup=keyboard,
+        message_id=message_id,
+    )
+
+def pick_and_send_random_media(
+    chat_id: int,
+    media_kind: str,
+    genre_en: str,
+    rating_tier: str,
+    message_id: int = None,
+):
+    candidates = []
+
+    if media_kind in ("movie", "any"):
+        m_rows = sb_get("/movies?select=*&order=id.desc&limit=120") or []
+        for r in m_rows:
+            if _matches_genre(r, genre_en):
+                candidates.append(("movie", r))
+
+    if media_kind in ("series", "any"):
+        s_rows = sb_get("/series?select=*&order=id.desc&limit=120") or []
+        for r in s_rows:
+            if _matches_genre(r, genre_en):
+                candidates.append(("series", r))
+
+    # فلترة حسب مستوى التقييم مع الحفاظ على مرونة لو قاعدة البيانات فيها أرقام بصيغ مختلفة
+    rated_pool = []
+    for kind, row in candidates:
+        score = _extract_rating_num(row)
+        rated_pool.append((kind, row, score))
+
+    valid_scores = [x for x in rated_pool if x[2] >= 0]
+
+    if rating_tier == "high" and valid_scores:
+        # نعتبر المرتفع >= 6.5 أو أعلى نصف متاح
+        high_list = [x for x in valid_scores if x[2] >= 6.5]
+        if not high_list:
+            valid_scores.sort(key=lambda x: x[2], reverse=True)
+            high_list = valid_scores[: max(1, len(valid_scores) // 2)]
+        pool = [(k, r) for k, r, _ in high_list]
+    elif rating_tier == "low" and valid_scores:
+        # نعتبر المنخفض < 6.0 أو أقل نصف متاح
+        low_list = [x for x in valid_scores if x[2] < 6.0]
+        if not low_list:
+            valid_scores.sort(key=lambda x: x[2])
+            low_list = valid_scores[: max(1, len(valid_scores) // 2)]
+        pool = [(k, r) for k, r, _ in low_list]
+    else:
+        pool = [(k, r) for k, r, _ in rated_pool]
+
+    if not pool:
+        send_message(
+            chat_id,
+            "😔 ملقيناش أعمال مطابقة للفلاتر دي حالياً، جرّب تغيّر التصنيف أو التقييم.",
+            reply_markup={
+                "inline_keyboard": [
+                    [{"text": "🔄 تجربة فلاتر تانية", "callback_data": "rnd_start"}],
+                    [{"text": "🔙 القائمة الرئيسية", "callback_data": "home"}],
+                ]
+            },
+            message_id=message_id,
+        )
+        return
+
+    chosen_kind, chosen_row = random.choice(pool)
+    retry_cb = f"rnd_pick_{media_kind}_{genre_en}_{rating_tier}"
+    retry_btn = {
+        "text": "🎲 اقتراح آخر بنفس الاختيارات",
+        "callback_data": retry_cb,
+    }
+
+    if chosen_kind == "movie":
+        send_movie_card(
+            chat_id,
+            int(chosen_row["id"]),
+            back_cb="rnd_start",
+            extra_action_btn=retry_btn,
+        )
+    else:
+        send_series_card(
+            chat_id,
+            int(chosen_row["id"]),
+            back_cb="rnd_start",
+            extra_action_btn=retry_btn,
+        )
+
+
 def handle_update(update: dict):
     if "message" in update:
         msg = update["message"]
@@ -1260,6 +1484,40 @@ def handle_update(update: dict):
             answer_callback(cb_id)
             _, epid, sn, pg = data.split("_")
             send_episode_links(chat_id, int(epid), season_num=int(sn), ep_page=int(pg))
+
+        elif data == "rnd_start":
+            answer_callback(cb_id)
+            show_random_type_menu(chat_id, message_id=message_id)
+
+        elif data.startswith("rnd_type_"):
+            answer_callback(cb_id)
+            media_kind = data.replace("rnd_type_", "", 1)
+            show_random_genre_menu(chat_id, media_kind=media_kind, message_id=message_id)
+
+        elif data.startswith("rnd_gen_"):
+            answer_callback(cb_id)
+            # الصيغة: rnd_gen_<kind>_<genre>
+            rest = data.replace("rnd_gen_", "", 1)
+            media_kind, genre_en = rest.split("_", 1)
+            show_random_rating_menu(
+                chat_id,
+                media_kind=media_kind,
+                genre_en=genre_en,
+                message_id=message_id,
+            )
+
+        elif data.startswith("rnd_pick_"):
+            answer_callback(cb_id)
+            # الصيغة: rnd_pick_<kind>_<genre>_<rating_tier>
+            rest = data.replace("rnd_pick_", "", 1)
+            media_kind, genre_en, rating_tier = rest.rsplit("_", 2)
+            pick_and_send_random_media(
+                chat_id=chat_id,
+                media_kind=media_kind,
+                genre_en=genre_en,
+                rating_tier=rating_tier,
+                message_id=message_id,
+            )
 
 # ==========================================
 # نقطة الدخول لـ Vercel
