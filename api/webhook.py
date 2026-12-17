@@ -706,6 +706,13 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home"):
     buttons.append(action_row)
 
     buttons.append([
+        {
+            "text": "🎬 المشاهدة",
+            "web_app": {"url": f"{WEBAPP_BASE_URL}/watch.html?type=movie&id={movie_id}"},
+        }
+    ])
+
+    buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
     ])
@@ -791,6 +798,13 @@ def send_series_card(chat_id: int, series_id: int, back_cb: str = "home", messag
     if s.get("trailer_url") and str(s["trailer_url"]).startswith("http"):
         action_row.append({"text": "▶️ الإعلان", "url": s["trailer_url"]})
     buttons.append(action_row)
+
+    buttons.append([
+        {
+            "text": "📺 المشاهدة",
+            "web_app": {"url": f"{WEBAPP_BASE_URL}/watch.html?type=series&id={series_id}"},
+        }
+    ])
 
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
@@ -885,6 +899,13 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
         dl_row.append({"text": "📥 240p", "url": ep["download_240"]})
     if dl_row:
         buttons.append(dl_row)
+
+    buttons.append([
+        {
+            "text": "▶️ المشاهدة",
+            "web_app": {"url": f"{WEBAPP_BASE_URL}/watch.html?type=episode&id={ep_id}"},
+        }
+    ])
 
     buttons.append([
         {"text": "🔙 رجوع للحلقات", "callback_data": f"season_{ep['series_id']}_{season_num}_{ep_page}"},

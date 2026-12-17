@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>فشار — صفحة المشاهدة والتفاعل</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #080a0f;
+      --surface: #111622;
+      --surface-2: #182032;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f3f6fc;
+      --muted: #9aa6bd;
+      --accent: #ff3b30;
+      --accent-soft: rgba(255, 59, 48, 0.16);
+      --gold: #ffc107;
+      --success: #22c55e;
+      --radius: 18px;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Cairo', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      overflow-x: hidden;
+      padding-bottom: 48px;
+    }
+
+    /* أنيميشن الدخول والظهور */
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(18px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes heroZoom {
+      from {
+        transform: scale(1.08);
+        opacity: 0.55;
+      }
+      to {
+        transform: scale(1);
+        opacity: 1;
+      }
+    }
+
+    @keyframes popIn {
+      0% {
+        opacity: 0;
+        transform: scale(0.82);
+      }
+      70% {
+        transform: scale(1.06);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes pulseRing {
+      0% {
+        box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.45);
+      }
+      70% {
+        box-shadow: 0 0 0 12px rgba(255, 59, 48, 0);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(255, 59, 48, 0);
+      }
+    }
+
+    @keyframes shimmer {
+      0% {
+        background-position: -200% 0;
+      }
+      100% {
+        background-position: 200% 0;
+      }
+    }
+
+    .anim-card {
+      animation: fadeUp 0.55s var(--ease-out) both;
+    }
+
+    .anim-delay-1 { animation-delay: 0.06s; }
+    .anim-delay-2 { animation-delay: 0.12s; }
+    .anim-delay-3 { animation-delay: 0.18s; }
+    .anim-delay-4 { animation-delay: 0.24s; }
+
+    /* شاشة التحميل */
+    .skeleton-screen {
+      padding: 20px;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    .skel-box {
+      background: linear-gradient(90deg, #121826 25%, #1d273d 50%, #121826 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite linear;
+      border-radius: var(--radius);
+      margin-bottom: 16px;
+    }
+
+    .skel-hero { height: 290px; }
+    .skel-line { height: 22px; width: 70%; }
+    .skel-block { height: 130px; }
+
+    /* الهيرو: الباكدروب + اللوجو */
+    .hero {
+      position: relative;
+      width: 100%;
+      min-height: 310px;
+      max-height: 440px;
+      overflow: hidden;
+      display: flex;
+      align-items: flex-end;
+      background: #0d111a;
+    }
+
+    .hero-backdrop {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      animation: heroZoom 0.9s var(--ease-out) both;
+      filter: saturate(1.12) contrast(1.05);
+    }
+
+    .hero-overlay {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        to top,
+        var(--bg) 5%,
+        rgba(8, 10, 15, 0.72) 48%,
+        rgba(8, 10, 15, 0.25) 100%
+      );
+    }
+
+    .hero-content {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: fadeUp 0.65s var(--ease-out) both;
+    }
+
+    .hero-logo-img {
+      max-height: 86px;
+      max-width: min(320px, 78vw);
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.85));
+      animation: popIn 0.7s var(--ease-spring) both;
+    }
+
+    .hero-title-en {
+      font-size: clamp(1.45rem, 4.2vw, 2.25rem);
+      font-weight: 900;
+      letter-spacing: 0.3px;
+      color: #ffffff;
+      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.8);
+      direction: ltr;
+      text-align: right;
+    }
+
+    .meta-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .badge {
+      background: rgba(24, 32, 50, 0.88);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text);
+      transition: transform 0.25s var(--ease-spring);
+    }
+
+    .badge:hover {
+      transform: translateY(-2px);
+    }
+
+    .badge.gold {
+      border-color: rgba(255, 193, 7, 0.4);
+      color: var(--gold);
+    }
+
+    .badge.accent {
+      background: var(--accent-soft);
+      border-color: rgba(255, 59, 48, 0.45);
+      color: #ff7a72;
+    }
+
+    /* الحاوية الرئيسية */
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      transition: border-color 0.25s ease, transform 0.3s var(--ease-out);
+    }
+
+    .card:hover {
+      border-color: rgba(255, 255, 255, 0.16);
+    }
+
+    .section-title {
+      font-size: 1.05rem;
+      font-weight: 800;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .story-text {
+      color: #dce3f0;
+      font-size: 0.96rem;
+    }
+
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .info-item {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      transition: transform 0.25s var(--ease-spring);
+    }
+
+    .info-item:hover {
+      transform: translateY(-2px);
+    }
+
+    .info-label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      display: block;
+    }
+
+    .info-val {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    /* أزرار التحميل والمشاهدة */
+    .actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.88rem;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 0.22s var(--ease-spring), background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .btn:hover {
+      transform: translateY(-2px);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    .btn:active {
+      transform: scale(0.95);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      animation: pulseRing 2.6s infinite;
+    }
+
+    .btn-primary:hover {
+      background: #e62e24;
+    }
+
+    /* إيموجيز فيسبوك */
+    .reactions-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .reaction-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.25s var(--ease-spring), background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .reaction-btn .emoji-icon {
+      font-size: 1.15rem;
+      line-height: 1;
+      transition: transform 0.28s var(--ease-spring);
+    }
+
+    .reaction-btn:hover .emoji-icon {
+      transform: scale(1.28) rotate(-6deg);
+    }
+
+    .reaction-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #fff;
+      animation: popIn 0.35s var(--ease-spring);
+    }
+
+    .reaction-btn.active .emoji-icon {
+      transform: scale(1.22);
+    }
+
+    /* التقييم بالنجوم */
+    .rating-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .stars {
+      display: flex;
+      gap: 6px;
+      direction: ltr;
+    }
+
+    .star-btn {
+      background: none;
+      border: none;
+      font-size: 1.55rem;
+      cursor: pointer;
+      color: #3a445c;
+      transition: transform 0.22s var(--ease-spring), color 0.2s ease;
+    }
+
+    .star-btn.active,
+    .star-btn:hover {
+      color: var(--gold);
+      transform: scale(1.18);
+    }
+
+    /* التعليقات والفوت السلبي */
+    .comment-form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .comment-textarea {
+      width: 100%;
+      min-height: 84px;
+      resize: vertical;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      color: var(--text);
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.92rem;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .comment-textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.16);
+    }
+
+    .comments-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .comment-item {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      animation: fadeUp 0.35s var(--ease-out) both;
+      transition: opacity 0.3s ease, transform 0.3s ease;
+    }
+
+    .comment-item.removing {
+      opacity: 0;
+      transform: translateX(24px) scale(0.97);
+    }
+
+    .comment-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .comment-author {
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .comment-body {
+      font-size: 0.92rem;
+      margin-bottom: 10px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .comment-votes {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .vote-btn {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 4px 10px;
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.2s var(--ease-spring), background 0.2s ease;
+    }
+
+    .vote-btn:hover {
+      transform: scale(1.06);
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .vote-btn.voted-up {
+      border-color: var(--success);
+      color: var(--success);
+    }
+
+    .vote-btn.voted-down {
+      border-color: var(--accent);
+      color: #ff7a72;
+    }
+
+    /* الأعمال المشابهة */
+    .similar-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 12px;
+    }
+
+    .similar-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.3s var(--ease-spring), border-color 0.25s ease, box-shadow 0.25s ease;
+      animation: fadeUp 0.45s var(--ease-out) both;
+    }
+
+    .similar-card:hover {
+      transform: translateY(-5px);
+      border-color: rgba(255, 255, 255, 0.24);
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .similar-poster {
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      object-fit: cover;
+      background: #0d111a;
+      display: block;
+    }
+
+    .similar-info {
+      padding: 9px 10px;
+    }
+
+    .similar-title {
+      font-size: 0.84rem;
+      font-weight: 800;
+      direction: ltr;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .similar-sub {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #1d2638;
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 99;
+      transition: opacity 0.25s ease, transform 0.3s var(--ease-out);
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="loadingScreen" class="skeleton-screen">
+    <div class="skel-box skel-hero"></div>
+    <div class="skel-box skel-line"></div>
+    <div class="skel-box skel-block"></div>
+    <div class="skel-box skel-block"></div>
+  </div>
+
+  <main id="appContent" style="display: none;">
+    <section class="hero">
+      <img id="heroBackdrop" class="hero-backdrop" alt="Backdrop" />
+      <div class="hero-overlay"></div>
+      <div class="hero-content">
+        <img id="heroLogo" class="hero-logo-img" style="display: none;" alt="Logo" />
+        <h1 id="heroTitle" class="hero-title-en"></h1>
+        <div id="heroBadges" class="meta-badges"></div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="card anim-card anim-delay-1">
+        <div class="section-title">
+          <span>📝 القصة والتفاصيل</span>
+        </div>
+        <p id="storyText" class="story-text"></p>
+        <div id="infoGrid" class="info-grid"></div>
+        <div id="actionsRow" class="actions-row"></div>
+      </section>
+
+      <section class="card anim-card anim-delay-2">
+        <div class="section-title">
+          <span>😄 تفاعلك مع العمل</span>
+          <span id="avgRatingBadge" class="badge gold"></span>
+        </div>
+        <div id="reactionsBar" class="reactions-bar"></div>
+
+        <div class="rating-box">
+          <div>
+            <strong style="font-size: 0.92rem;">قيّم العمل من 5 نجوم:</strong>
+            <div id="userRatingNote" style="font-size: 0.78rem; color: var(--muted);"></div>
+          </div>
+          <div id="starsContainer" class="stars"></div>
+        </div>
+      </section>
+
+      <section class="card anim-card anim-delay-3">
+        <div class="section-title">
+          <span>💬 التعليقات</span>
+          <span style="font-size: 0.76rem; color: var(--muted);">التعليقات ذات الفوت السلبي المرتفع تُحذف تلقائياً</span>
+        </div>
+
+        <form id="commentForm" class="comment-form">
+          <textarea
+            id="commentInput"
+            class="comment-textarea"
+            placeholder="اكتب رأيك أو تعليقك هنا..."
+            maxlength="600"
+            required
+          ></textarea>
+          <button type="submit" class="btn btn-primary" style="align-self: flex-start;">
+            إرسال التعليق
+          </button>
+        </form>
+
+        <div id="commentsList" class="comments-list"></div>
+      </section>
+
+      <section class="card anim-card anim-delay-4">
+        <div class="section-title">
+          <span>✨ أعمال مشابهة</span>
+        </div>
+        <div id="similarGrid" class="similar-grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    // ضع بيانات Supabase الخاصة بك هنا (المفتاح العام anon أو الذي تستخدمه للواجهة)
+    const SUPABASE_URL = "https://lrpvtihqsrbigwzbrrcg.supabase.co";
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+
+    // شروط الحذف الذكي للفوت السلبي:
+    // على الأقل 5 أصوات سلبية، وفرق سلبي >= 4، ونسبة السلبية >= 75%
+    const MIN_DOWNVOTES_TO_HIDE = 5;
+    const MIN_NET_NEGATIVE = 4;
+    const MIN_NEGATIVE_RATIO = 0.75;
+
+    const FACEBOOK_REACTIONS = [
+      { key: "like", emoji: "👍", label: "أعجبني" },
+      { key: "love", emoji: "❤️", label: "أحببته" },
+      { key: "care", emoji: "🤗", label: "أدعمه" },
+      { key: "haha", emoji: "😂", label: "هاها" },
+      { key: "wow", emoji: "😮", label: "واو" },
+      { key: "sad", emoji: "😢", label: "أحزنني" },
+      { key: "angry", emoji: "😡", label: "أغضبني" },
+    ];
+
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const mediaType = (params.get("type") || "movie").toLowerCase(); // 'movie' | 'series' | 'episode'
+    const mediaId = Number(params.get("id") || 0);
+
+    const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user : null;
+    const currentUserId = tgUser ? Number(tgUser.id) : 999000111;
+    const currentUserName = tgUser
+      ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || tgUser.username || "مستخدم"
+      : "زائر فشار";
+
+    let currentItem = null;
+    let userReaction = null;
+    let userRating = null;
+    let userCommentVotes = {}; // { comment_id: 'up' | 'down' }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 2400);
+    }
+
+    async function sbFetch(path, options = {}) {
+      const headers = {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+      };
+      const res = await fetch(`${SUPABASE_URL}/rest/v1${path}`, {
+        ...options,
+        headers,
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        throw new Error(`Supabase ${res.status}: ${txt}`);
+      }
+      const text = await res.text();
+      return text ? JSON.parse(text) : [];
+    }
+
+    function pickEnglishTitle(item, kind) {
+      if (kind === "episode") {
+        return item.name || `Season ${item.season_number} - Episode ${item.episode_number}`;
+      }
+      const list = kind === "series"
+        ? [item.title_en, item.parsed_title]
+        : [item.title_en, item.scraped_title];
+      for (const v of list) {
+        if (v && /[A-Za-z]/.test(String(v))) return String(v).trim();
+      }
+      for (const v of list) {
+        if (v && String(v).trim()) return String(v).trim();
+      }
+      return "Untitled";
+    }
+
+    function pickBasicOrTmdb(item, basicKeys, tmdbKeys, fallback = "") {
+      for (const k of basicKeys) {
+        const val = item[k];
+        if (val !== null && val !== undefined && String(val).trim() !== "" && String(val).trim() !== "[]") {
+          return val;
+        }
+      }
+      for (const k of tmdbKeys) {
+        const val = item[k];
+        if (val !== null && val !== undefined && String(val).trim() !== "" && String(val).trim() !== "[]") {
+          return val;
+        }
+      }
+      return fallback;
+    }
+
+    function isDownvotedToDeletion(comment) {
+      const up = Number(comment.upvotes || 0);
+      const down = Number(comment.downvotes || 0);
+      const total = up + down;
+      const ratio = total > 0 ? down / total : 0;
+      const netNegative = down - up;
+      return (
+        comment.is_deleted === true ||
+        (down >= MIN_DOWNVOTES_TO_HIDE &&
+          netNegative >= MIN_NET_NEGATIVE &&
+          ratio >= MIN_NEGATIVE_RATIO)
+      );
+    }
+
+    async function loadMainItem() {
+      if (!mediaId) {
+        document.getElementById("loadingScreen").innerHTML = "<p>معرّف العمل غير صحيح.</p>";
+        return;
+      }
+
+      if (mediaType === "episode") {
+        const epRows = await sbFetch(`/episodes?id=eq.${mediaId}&limit=1`);
+        if (!epRows.length) throw new Error("الحلقة غير موجودة");
+        const ep = epRows[0];
+        const sRows = await sbFetch(`/series?id=eq.${ep.series_id}&limit=1`);
+        const series = sRows[0] || {};
+        currentItem = {
+          ...series,
+          ...ep,
+          _kind: "episode",
+          _titleEn: `${pickEnglishTitle(series, "series")} — S${ep.season_number}E${ep.episode_number}`,
+          _storyAr: ep.overview || pickBasicOrTmdb(series, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً."),
+          _categoryAr: pickBasicOrTmdb(series, ["category"], ["genres"], "غير محدد"),
+          _backdrop: pickBasicOrTmdb(series, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
+          _logo: series.logo_en_url || series.logo_ar_url || series.logo_url || "",
+          _rating: pickBasicOrTmdb(series, ["rate"], ["tmdb_rating"], ""),
+          _year: pickBasicOrTmdb(series, ["release_year"], ["release_date"], ""),
+          _runtime: ep.runtime || pickBasicOrTmdb(series, [], ["episode_run_time"], ""),
+        };
+      } else if (mediaType === "series") {
+        const rows = await sbFetch(`/series?id=eq.${mediaId}&limit=1`);
+        if (!rows.length) throw new Error("المسلسل غير موجود");
+        const s = rows[0];
+        currentItem = {
+          ...s,
+          _kind: "series",
+          _titleEn: pickEnglishTitle(s, "series"),
+          _storyAr: pickBasicOrTmdb(s, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً."),
+          _categoryAr: pickBasicOrTmdb(s, ["category"], ["genres"], "غير محدد"),
+          _backdrop: pickBasicOrTmdb(s, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
+          _logo: s.logo_en_url || s.logo_ar_url || s.logo_url || "",
+          _rating: pickBasicOrTmdb(s, ["rate"], ["tmdb_rating"], ""),
+          _year: pickBasicOrTmdb(s, ["release_year"], ["release_date"], ""),
+          _runtime: pickBasicOrTmdb(s, [], ["episode_run_time"], ""),
+        };
+      } else {
+        const rows = await sbFetch(`/movies?id=eq.${mediaId}&limit=1`);
+        if (!rows.length) throw new Error("الفيلم غير موجود");
+        const m = rows[0];
+        currentItem = {
+          ...m,
+          _kind: "movie",
+          _titleEn: pickEnglishTitle(m, "movie"),
+          _storyAr: pickBasicOrTmdb(m, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً."),
+          _categoryAr: pickBasicOrTmdb(m, ["category"], ["genres"], "غير محدد"),
+          _backdrop: pickBasicOrTmdb(m, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
+          _logo: m.logo_url || m.logo_en_url || m.logo_ar_url || "",
+          _rating: pickBasicOrTmdb(m, ["rate"], ["tmdb_rating"], ""),
+          _year: pickBasicOrTmdb(m, ["year", "scraped_year"], ["release_date"], ""),
+          _runtime: pickBasicOrTmdb(m, ["duration"], ["runtime"], ""),
+        };
+      }
+
+      renderHeroAndDetails();
+      await Promise.all([
+        loadReactionsAndRatings(),
+        loadComments(),
+        loadSimilarMedia(),
+      ]);
+
+      document.getElementById("loadingScreen").style.display = "none";
+      document.getElementById("appContent").style.display = "block";
+    }
+
+    function renderHeroAndDetails() {
+      const item = currentItem;
+      document.title = `${item._titleEn} — فشار`;
+
+      const backdropEl = document.getElementById("heroBackdrop");
+      if (item._backdrop) {
+        backdropEl.src = item._backdrop;
+      }
+
+      const logoEl = document.getElementById("heroLogo");
+      const titleEl = document.getElementById("heroTitle");
+      titleEl.textContent = item._titleEn;
+
+      if (item._logo) {
+        logoEl.src = item._logo;
+        logoEl.style.display = "block";
+        logoEl.onerror = () => {
+          logoEl.style.display = "none";
+        };
+      } else {
+        logoEl.style.display = "none";
+      }
+
+      const badgesEl = document.getElementById("heroBadges");
+      badgesEl.innerHTML = "";
+      const yrStr = item._year ? String(item._year).slice(0, 4) : "";
+      if (yrStr) badgesEl.innerHTML += `<span class="badge">📅 ${yrStr}</span>`;
+      if (item._rating) badgesEl.innerHTML += `<span class="badge gold">⭐ ${item._rating}</span>`;
+      if (item.quality) badgesEl.innerHTML += `<span class="badge accent">🎞 ${item.quality}</span>`;
+      if (item._categoryAr) badgesEl.innerHTML += `<span class="badge">🏷 ${item._categoryAr}</span>`;
+
+      document.getElementById("storyText").textContent = item._storyAr;
+
+      const infoGrid = document.getElementById("infoGrid");
+      const infoEntries = [];
+      if (item.language) infoEntries.push(["اللغة", item.language]);
+      if (item.country) infoEntries.push(["الدولة", item.country]);
+      if (item._runtime) infoEntries.push(["المدة", `${item._runtime}`]);
+      if (item.status) infoEntries.push(["الحالة", item.status]);
+      if (item.number_of_seasons) infoEntries.push(["المواسم", item.number_of_seasons]);
+      if (item.number_of_episodes) infoEntries.push(["الحلقات", item.number_of_episodes]);
+      if (item.networks) infoEntries.push(["الشبكة", Array.isArray(item.networks) ? item.networks.join(", ") : item.networks]);
+
+      infoGrid.innerHTML = infoEntries
+        .map(
+          ([label, val]) => `
+            <div class="info-item">
+              <span class="info-label">${label}</span>
+              <span class="info-val">${val}</span>
+            </div>
+          `
+        )
+        .join("");
+
+      const actionsRow = document.getElementById("actionsRow");
+      actionsRow.innerHTML = "";
+      const linkDefs = [
+        ["download_720", "📥 تحميل 720p", true],
+        ["download_480", "📥 تحميل 480p", false],
+        ["download_240", "📥 تحميل 240p", false],
+        ["trailer_url", "▶️ مشاهدة التريلر", false],
+      ];
+      for (const [field, label, isPrimary] of linkDefs) {
+        if (item[field] && String(item[field]).startsWith("http")) {
+          const a = document.createElement("a");
+          a.href = item[field];
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.className = `btn ${isPrimary ? "btn-primary" : ""}`;
+          a.textContent = label;
+          actionsRow.appendChild(a);
+        }
+      }
+    }
+
+    async function loadReactionsAndRatings() {
+      const reactions = await sbFetch(
+        `/media_reactions?select=reaction_type,user_tg_id&media_type=eq.${mediaType}&media_id=eq.${mediaId}`
+      );
+      const counts = {};
+      userReaction = null;
+
+      for (const r of reactions) {
+        counts[r.reaction_type] = (counts[r.reaction_type] || 0) + 1;
+        if (Number(r.user_tg_id) === currentUserId) {
+          userReaction = r.reaction_type;
+        }
+      }
+
+      const bar = document.getElementById("reactionsBar");
+      bar.innerHTML = "";
+      for (const rx of FACEBOOK_REACTIONS) {
+        const cnt = counts[rx.key] || 0;
+        const active = userReaction === rx.key;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `reaction-btn ${active ? "active" : ""}`;
+        btn.innerHTML = `<span class="emoji-icon">${rx.emoji}</span><span>${rx.label}</span><span>${cnt}</span>`;
+        btn.onclick = () => toggleReaction(rx.key);
+        bar.appendChild(btn);
+      }
+
+      const ratings = await sbFetch(
+        `/media_ratings?select=rating_value,user_tg_id&media_type=eq.${mediaType}&media_id=eq.${mediaId}`
+      );
+      userRating = null;
+      let sum = 0;
+      for (const rt of ratings) {
+        sum += Number(rt.rating_value || 0);
+        if (Number(rt.user_tg_id) === currentUserId) {
+          userRating = Number(rt.rating_value);
+        }
+      }
+
+      const avgBadge = document.getElementById("avgRatingBadge");
+      if (ratings.length > 0) {
+        const avg = (sum / ratings.length).toFixed(1);
+        avgBadge.textContent = `تقييم الجمهور: ${avg} / 5 (${ratings.length})`;
+      } else {
+        avgBadge.textContent = itemRatingFallbackText();
+      }
+
+      document.getElementById("userRatingNote").textContent = userRating
+        ? `تقييمك الحالي: ${userRating} من 5 نجوم`
+        : "اختر عدد النجوم لتقييم العمل";
+
+      renderStars();
+    }
+
+    function itemRatingFallbackText() {
+      return currentItem && currentItem._rating ? `تقييم المصدر: ${currentItem._rating}` : "لا توجد تقييمات بعد";
+    }
+
+    function renderStars() {
+      const container = document.getElementById("starsContainer");
+      container.innerHTML = "";
+      for (let i = 1; i <= 5; i++) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `star-btn ${userRating && i <= userRating ? "active" : ""}`;
+        btn.textContent = "★";
+        btn.onclick = () => submitRating(i);
+        container.appendChild(btn);
+      }
+    }
+
+    async function toggleReaction(type) {
+      if (userReaction === type) {
+        await sbFetch(
+          `/media_reactions?media_type=eq.${mediaType}&media_id=eq.${mediaId}&user_tg_id=eq.${currentUserId}`,
+          { method: "DELETE" }
+        );
+        showToast("تم إزالة التفاعل");
+      } else {
+        await sbFetch(`/media_reactions?on_conflict=media_type,media_id,user_tg_id`, {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify({
+            media_type: mediaType,
+            media_id: mediaId,
+            user_tg_id: currentUserId,
+            reaction_type: type,
+          }),
+        });
+        showToast("تم تسجيل تفاعلك");
+      }
+      await loadReactionsAndRatings();
+    }
+
+    async function submitRating(stars) {
+      await sbFetch(`/media_ratings?on_conflict=media_type,media_id,user_tg_id`, {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({
+          media_type: mediaType,
+          media_id: mediaId,
+          user_tg_id: currentUserId,
+          rating_value: stars,
+        }),
+      });
+      showToast(`قيّمت العمل بـ ${stars} نجوم`);
+      await loadReactionsAndRatings();
+    }
+
+    async function loadComments() {
+      const comments = await sbFetch(
+        `/media_comments?select=id,user_tg_id,user_name,comment_text,upvotes,downvotes,is_deleted,created_at`
+        + `&media_type=eq.${mediaType}&media_id=eq.${mediaId}&order=id.desc&limit=40`
+      );
+
+      const votes = await sbFetch(`/comment_votes?select=comment_id,vote_type&user_tg_id=eq.${currentUserId}`);
+      userCommentVotes = {};
+      for (const v of votes) {
+        userCommentVotes[v.comment_id] = v.vote_type;
+      }
+
+      const listEl = document.getElementById("commentsList");
+      listEl.innerHTML = "";
+
+      const visibleComments = comments.filter((c) => !isDownvotedToDeletion(c));
+      if (!visibleComments.length) {
+        listEl.innerHTML = `<p style="color: var(--muted); font-size: 0.88rem;">لا توجد تعليقات بعد. كن أول من يعلق!</p>`;
+        return;
+      }
+
+      for (const c of visibleComments) {
+        const myVote = userCommentVotes[c.id] || null;
+        const div = document.createElement("div");
+        div.className = "comment-item";
+        div.id = `comment-${c.id}`;
+        div.innerHTML = `
+          <div class="comment-header">
+            <span class="comment-author">${escapeHtml(c.user_name)}</span>
+            <span>${new Date(c.created_at).toLocaleDateString("ar-EG")}</span>
+          </div>
+          <div class="comment-body">${escapeHtml(c.comment_text)}</div>
+          <div class="comment-votes">
+            <button type="button" class="vote-btn ${myVote === "up" ? "voted-up" : ""}" onclick="voteComment(${c.id}, 'up')">
+              👍 ${c.upvotes || 0}
+            </button>
+            <button type="button" class="vote-btn ${myVote === "down" ? "voted-down" : ""}" onclick="voteComment(${c.id}, 'down')">
+              👎 ${c.downvotes || 0}
+            </button>
+          </div>
+        `;
+        listEl.appendChild(div);
+      }
+    }
+
+    async function voteComment(commentId, voteType) {
+      const prevVote = userCommentVotes[commentId] || null;
+      if (prevVote === voteType) {
+        await sbFetch(`/comment_votes?comment_id=eq.${commentId}&user_tg_id=eq.${currentUserId}`, {
+          method: "DELETE",
+        });
+      } else {
+        await sbFetch(`/comment_votes?on_conflict=comment_id,user_tg_id`, {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify({
+            comment_id: commentId,
+            user_tg_id: currentUserId,
+            vote_type: voteType,
+          }),
+        });
+      }
+
+      // إعادة حساب الأصوات من جدول comment_votes وتحديث التعليق
+      const allVotes = await sbFetch(`/comment_votes?select=vote_type&comment_id=eq.${commentId}`);
+      const upCount = allVotes.filter((x) => x.vote_type === "up").length;
+      const downCount = allVotes.filter((x) => x.vote_type === "down").length;
+      const ratio = upCount + downCount > 0 ? downCount / (upCount + downCount) : 0;
+      const shouldHide =
+        downCount >= MIN_DOWNVOTES_TO_HIDE &&
+        downCount - upCount >= MIN_NET_NEGATIVE &&
+        ratio >= MIN_NEGATIVE_RATIO;
+
+      await sbFetch(`/media_comments?id=eq.${commentId}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          upvotes: upCount,
+          downvotes: downCount,
+          is_deleted: shouldHide,
+        }),
+      });
+
+      if (shouldHide) {
+        const cardEl = document.getElementById(`comment-${commentId}`);
+        if (cardEl) cardEl.classList.add("removing");
+        showToast("تم حذف التعليق تلقائياً بسبب الفوت السلبي المرتفع");
+        setTimeout(() => loadComments(), 280);
+      } else {
+        await loadComments();
+      }
+    }
+
+    document.getElementById("commentForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("commentInput");
+      const text = input.value.trim();
+      if (!text) return;
+
+      await sbFetch(`/media_comments`, {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          media_type: mediaType,
+          media_id: mediaId,
+          user_tg_id: currentUserId,
+          user_name: currentUserName,
+          comment_text: text,
+        }),
+      });
+      input.value = "";
+      showToast("تم نشر تعليقك");
+      await loadComments();
+    });
+
+    async function loadSimilarMedia() {
+      const grid = document.getElementById("similarGrid");
+      grid.innerHTML = "";
+      const targetTable = mediaType === "series" ? "series" : "movies";
+      const targetType = mediaType === "series" ? "series" : "movie";
+
+      const rows = await sbFetch(
+        `/${targetTable}?id=neq.${mediaId}&order=id.desc&limit=6`
+      );
+
+      for (const r of rows) {
+        const titleEn = pickEnglishTitle(r, targetType);
+        const poster = pickBasicOrTmdb(r, ["cover_url"], ["mdb_cover_url", "backdrop_url"], "");
+        const yr = pickBasicOrTmdb(r, ["year", "scraped_year", "release_year"], ["release_date"], "");
+        const card = document.createElement("div");
+        card.className = "similar-card";
+        card.innerHTML = `
+          <img class="similar-poster" src="${escapeAttr(poster)}" alt="${escapeAttr(titleEn)}" loading="lazy" />
+          <div class="similar-info">
+            <div class="similar-title">${escapeHtml(titleEn)}</div>
+            <div class="similar-sub">${yr ? String(yr).slice(0, 4) : targetType === "series" ? "مسلسل" : "فيلم"}</div>
+          </div>
+        `;
+        card.onclick = () => {
+          window.location.href = `watch.html?type=${targetType}&id=${r.id}`;
+        };
+        grid.appendChild(card);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/'/g, "&#39;");
+    }
+
+    loadMainItem().catch((err) => {
+      console.error(err);
+      document.getElementById("loadingScreen").innerHTML =
+        `<p style="color:#ff7a72;">حدث خطأ أثناء تحميل الصفحة: ${escapeHtml(err.message)}</p>`;
+    });
+  </script>
+</body>
+</html>
