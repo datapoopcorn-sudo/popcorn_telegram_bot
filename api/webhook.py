@@ -18,6 +18,10 @@ SUPABASE_REST = (
     else ""
 )
 
+WEBAPP_BASE_URL = os.environ.get(
+    "WEBAPP_BASE_URL", "https://popcorn-telegram-bot.vercel.app"
+).rstrip("/")
+
 HEADERS_SB = {
     "apikey": SUPABASE_API_KEY,
     "Authorization": f"Bearer {SUPABASE_API_KEY}",
