@@ -352,9 +352,12 @@ def set_user_mode(chat_id: int, mode: str):
 
 
 def is_subscribed(chat_id: int, media_type: str, media_key: str) -> bool:
-    ek = quote(media_key)
+    clean_key = (media_key or "").strip()
+    if not clean_key:
+        return False
+    ek = quote(clean_key)
     rows = sb_get(
-        f"/bot_subscriptions?select=id&chat_id=eq.{chat_id}"
+        f"/bot_subscriptions?select=id&chat_id=eq.{int(chat_id)}"
         f"&media_type=eq.{media_type}&media_key=eq.{ek}&limit=1"
     )
     return bool(rows)
@@ -363,40 +366,47 @@ def is_subscribed(chat_id: int, media_type: str, media_key: str) -> bool:
 def toggle_subscription(chat_id: int, media_type: str, media_key: str, title_en: str, state_tag: str = "") -> bool:
     """يرجع True لو بقى متابع، وFalse لو ألغى المتابعة"""
     register_or_touch_user(chat_id)
-    ek = quote(media_key)
+    clean_key = (media_key or title_en or "").strip()
+    if not clean_key:
+        return False
+
+    ek = quote(clean_key)
     existing = sb_get(
-        f"/bot_subscriptions?select=id&chat_id=eq.{chat_id}"
+        f"/bot_subscriptions?select=id&chat_id=eq.{int(chat_id)}"
         f"&media_type=eq.{media_type}&media_key=eq.{ek}&limit=1"
     )
     if existing:
         http_json_request(
             "DELETE",
-            f"{SUPABASE_REST}/bot_subscriptions?chat_id=eq.{chat_id}"
+            f"{SUPABASE_REST}/bot_subscriptions?chat_id=eq.{int(chat_id)}"
             f"&media_type=eq.{media_type}&media_key=eq.{ek}",
             extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
         )
         return False
 
-    http_json_request(
+    res = http_json_request(
         "POST",
         f"{SUPABASE_REST}/bot_subscriptions",
-        payload={
-            "chat_id": chat_id,
+        data={
+            "chat_id": int(chat_id),
             "media_type": media_type,
-            "media_key": media_key,
+            "media_key": clean_key,
             "title_en": title_en,
             "last_known_state": state_tag,
         },
-        extra_headers={**HEADERS_SB, "Prefer": "resolution=ignore-duplicates,return=minimal"},
+        extra_headers={**HEADERS_SB, "Prefer": "resolution=ignore-duplicates,return=representation"},
     )
+    if not res:
+        print(f"[SUBSCRIPTION ERROR] failed to insert for chat_id={chat_id}, key={clean_key}")
+        return False
     return True
-
-
+    
 def get_user_subscriptions(chat_id: int) -> list:
-    return sb_get(
+    rows = sb_get(
         f"/bot_subscriptions?select=id,media_type,media_key,title_en,last_known_state"
-        f"&chat_id=eq.{chat_id}&order=id.desc&limit=30"
+        f"&chat_id=eq.{int(chat_id)}&order=id.desc&limit=30"
     )
+    return rows if isinstance(rows, list) else []
 
 
 # ==========================================
@@ -720,8 +730,6 @@ def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
         reply_markup={"inline_keyboard": buttons},
         message_id=message_id,
     )
-
-
 # ==========================================
 # عرض الكروت (الأساسي أولاً ثم TMDB، بدون ID)
 # ==========================================
