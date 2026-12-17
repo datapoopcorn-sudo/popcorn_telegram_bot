@@ -22,6 +22,16 @@ WEBAPP_BASE_URL = os.environ.get(
     "WEBAPP_BASE_URL", "https://popcorn-telegram-bot.vercel.app"
 ).rstrip("/")
 
+ADMIN_CHAT_ID = os.environ.get("ADMIN_CHAT_ID", "").strip()
+
+
+def is_admin(chat_id: int) -> bool:
+    if not ADMIN_CHAT_ID or not chat_id:
+        return False
+    admin_ids = {x.strip() for x in ADMIN_CHAT_ID.split(",") if x.strip()}
+    return str(int(chat_id)) in admin_ids
+
+
 HEADERS_SB = {
     "apikey": SUPABASE_API_KEY,
     "Authorization": f"Bearer {SUPABASE_API_KEY}",
@@ -630,28 +640,33 @@ def fetch_latest_series(offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, 
 # ==========================================
 # القوائم والـ Pagination
 # ==========================================
-def main_menu_markup() -> dict:
-    return {
-        "inline_keyboard": [
-            [
-                {"text": "🎭 تصفح بالأقسام", "callback_data": "cat_menu_0"},
-                {"text": "🌐 تصفح باللغة", "callback_data": "lang_menu_0"},
-            ],
-            [
-                {"text": "🎬 بحث عن فيلم", "callback_data": "mode_movie"},
-                {"text": "📺 بحث عن مسلسل", "callback_data": "mode_series"},
-            ],
-            [
-                {"text": "🆕 أحدث الأفلام", "callback_data": "list_movies_0"},
-                {"text": "🆕 أحدث المسلسلات", "callback_data": "list_series_0"},
-            ],
-            [
-                {"text": "🎲 اقتراح عشوائي", "callback_data": "rnd_start"},
-                {"text": "🔔 متابعاتي", "callback_data": "my_subs_0"},
-            ],
-        ]
-    }
-
+def main_menu_markup(chat_id: int = None) -> dict:
+    rows = [
+        [
+            {"text": "🎭 تصفح بالأقسام", "callback_data": "cat_menu_0"},
+            {"text": "🌐 تصفح باللغة", "callback_data": "lang_menu_0"},
+        ],
+        [
+            {"text": "🎬 بحث عن فيلم", "callback_data": "mode_movie"},
+            {"text": "📺 بحث عن مسلسل", "callback_data": "mode_series"},
+        ],
+        [
+            {"text": "🆕 أحدث الأفلام", "callback_data": "list_movies_0"},
+            {"text": "🆕 أحدث المسلسلات", "callback_data": "list_series_0"},
+        ],
+        [
+            {"text": "🎲 اقتراح عشوائي", "callback_data": "rnd_start"},
+            {"text": "🔔 متابعاتي", "callback_data": "my_subs_0"},
+        ],
+    ]
+    if chat_id and is_admin(chat_id):
+        rows.append([
+            {
+                "text": "🛠 لوحة تحكم المدير",
+                "web_app": {"url": f"{WEBAPP_BASE_URL}/admin.html"},
+            }
+        ])
+    return {"inline_keyboard": rows}
 
 def show_main_menu(chat_id: int, message_id: int = None):
     set_user_mode(chat_id, "all")
@@ -660,8 +675,7 @@ def show_main_menu(chat_id: int, message_id: int = None):
         "اختر من الأزرار للتصفح أو البحث، أو اكتب اسم الفيلم أو المسلسل مباشرة.\n"
         "• العناوين بالإنجليزية، والواجهة والوصف والتصنيف بالعربية."
     )
-    send_message(chat_id, text, reply_markup=main_menu_markup(), message_id=message_id)
-
+    send_message(chat_id, text, reply_markup=main_menu_markup(chat_id), message_id=message_id)
 
 def show_categories_menu(chat_id: int, page: int = 0, message_id: int = None):
     start = page * PAGE_SIZE
