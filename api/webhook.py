@@ -1,16 +1,22 @@
 import json
 import os
-from http.server import BaseHTTPRequestHandler
 from urllib.parse import quote
 import requests
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
 
-# الإعدادات من Environment Variables على Vercel
+app = FastAPI()
+
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 SUPABASE_PROJECT_ID = os.environ.get("SUPABASE_PROJECT_ID", "").strip()
 SUPABASE_API_KEY = os.environ.get("SUPABASE_API_KEY", "").strip()
 
-TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
-SUPABASE_REST = f"https://{SUPABASE_PROJECT_ID}.supabase.co/rest/v1"
+TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}" if BOT_TOKEN else ""
+SUPABASE_REST = (
+    f"https://{SUPABASE_PROJECT_ID}.supabase.co/rest/v1"
+    if SUPABASE_PROJECT_ID
+    else ""
+)
 
 HEADERS_SB = {
     "apikey": SUPABASE_API_KEY,
@@ -19,10 +25,10 @@ HEADERS_SB = {
 }
 
 
-# ============================
-# دوال تليجرام المساعدة
-# ============================
 def tg_post(method: str, payload: dict):
+    if not TG_API:
+        print("BOT_TOKEN is missing")
+        return
     try:
         requests.post(f"{TG_API}/{method}", json=payload, timeout=10)
     except Exception as e:
@@ -41,7 +47,6 @@ def send_message(chat_id: int, text: str, reply_markup: dict = None):
 
 
 def send_photo(chat_id: int, photo_url: str, caption: str, reply_markup: dict = None):
-    # تليجرام بيقبل 1024 حرف كحد أقصى في كابشن الصورة
     if len(caption) > 1000:
         caption = caption[:997] + "..."
     payload = {
@@ -62,14 +67,15 @@ def answer_callback(callback_id: str, text: str = ""):
     tg_post("answerCallbackQuery", payload)
 
 
-# ============================
-# دوال قاعدة البيانات (Supabase)
-# ============================
 def sb_get(path: str):
+    if not SUPABASE_REST or not SUPABASE_API_KEY:
+        print("Supabase env vars are missing")
+        return []
     try:
         r = requests.get(f"{SUPABASE_REST}{path}", headers=HEADERS_SB, timeout=10)
         if r.status_code == 200:
             return r.json()
+        print("SB HTTP status:", r.status_code, r.text[:200])
     except Exception as e:
         print("SB Error:", e)
     return []
@@ -77,13 +83,11 @@ def sb_get(path: str):
 
 def search_media(query: str):
     q = quote(f"*{query.strip()}*")
-    # البحث في الأفلام
     movies = sb_get(
         f"/movies?select=id,scraped_title,title_ar,title_en,year,tmdb_rating"
         f"&or=(scraped_title.ilike.{q},title_ar.ilike.{q},title_en.ilike.{q})"
         f"&order=id.desc&limit=5"
     )
-    # البحث في المسلسلات
     series = sb_get(
         f"/series?select=id,parsed_title,title_ar,title_en,release_year,tmdb_rating"
         f"&or=(parsed_title.ilike.{q},title_ar.ilike.{q},title_en.ilike.{q})"
@@ -92,9 +96,6 @@ def search_media(query: str):
     return movies, series
 
 
-# ============================
-# عرض الكروت والنتائج
-# ============================
 def show_main_menu(chat_id: int):
     text = (
         "🍿 <b>أهلاً بيك في بوت فشار!</b>\n\n"
@@ -174,7 +175,6 @@ def send_series_card(chat_id: int, series_id: int):
         f"📝 <b>القصة:</b>\n{story}"
     )
 
-    # جلب المواسم المتاحة من جدول الحلقات
     eps = sb_get(f"/episodes?select=season_number&series_id=eq.{series_id}")
     seasons = sorted(list({e["season_number"] for e in eps if e.get("season_number") is not None}))
 
@@ -255,9 +255,6 @@ def send_episode_links(chat_id: int, ep_id: int):
     send_message(chat_id, text, {"inline_keyboard": buttons})
 
 
-# ============================
-# معالجة الرسائل والأزرار
-# ============================
 def handle_update(update: dict):
     if "message" in update:
         msg = update["message"]
@@ -274,7 +271,10 @@ def handle_update(update: dict):
 
         movies, series = search_media(text)
         if not movies and not series:
-            send_message(chat_id, f"😕 للأسف ملقيتش حاجة باسم <b>{text}</b>.\nجرب تكتب الاسم بطريقة تانية أو بالإنجليزي.")
+            send_message(
+                chat_id,
+                f"😕 للأسف ملقيتش حاجة باسم <b>{text}</b>.\nجرب تكتب الاسم بطريقة تانية أو بالإنجليزي.",
+            )
             return
 
         buttons = []
@@ -300,7 +300,12 @@ def handle_update(update: dict):
         if data == "latest_movies":
             rows = sb_get("/movies?select=id,scraped_title,title_ar,title_en,year&order=id.desc&limit=8")
             buttons = [
-                [{"text": f"🎬 {r.get('title_ar') or r.get('title_en') or r.get('scraped_title')} ({r.get('year') or ''})", "callback_data": f"movie_{r['id']}"}]
+                [
+                    {
+                        "text": f"🎬 {r.get('title_ar') or r.get('title_en') or r.get('scraped_title')} ({r.get('year') or ''})",
+                        "callback_data": f"movie_{r['id']}",
+                    }
+                ]
                 for r in rows
             ]
             send_message(chat_id, "🎬 <b>أحدث الأفلام المضافة:</b>", {"inline_keyboard": buttons})
@@ -308,7 +313,12 @@ def handle_update(update: dict):
         elif data == "latest_series":
             rows = sb_get("/series?select=id,parsed_title,title_ar,title_en,release_year&order=id.desc&limit=8")
             buttons = [
-                [{"text": f"📺 {r.get('title_ar') or r.get('title_en') or r.get('parsed_title')} ({r.get('release_year') or ''})", "callback_data": f"series_{r['id']}"}]
+                [
+                    {
+                        "text": f"📺 {r.get('title_ar') or r.get('title_en') or r.get('parsed_title')} ({r.get('release_year') or ''})",
+                        "callback_data": f"series_{r['id']}",
+                    }
+                ]
                 for r in rows
             ]
             send_message(chat_id, "📺 <b>أحدث المسلسلات المضافة:</b>", {"inline_keyboard": buttons})
@@ -327,26 +337,19 @@ def handle_update(update: dict):
             send_episode_links(chat_id, int(data.split("_")[1]))
 
 
-# ============================
-# نقطة الدخول الخاصة بـ Vercel
-# ============================
-class handler(BaseHTTPRequestHandler):
-    def do_POST(self):
-        content_length = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(content_length)
-        try:
-            update = json.loads(body.decode("utf-8"))
+@app.get("/")
+@app.get("/api/webhook")
+async def health_check():
+    return PlainTextResponse("Fashar Bot Webhook is running!")
+
+
+@app.post("/api/webhook")
+async def telegram_webhook(request: Request):
+    try:
+        body = await request.body()
+        update = json.loads(body.decode("utf-8")) if body else {}
+        if isinstance(update, dict):
             handle_update(update)
-        except Exception as e:
-            print("Webhook Error:", e)
-
-        self.send_response(200)
-        self.send_header("Content-type", "application/json")
-        self.end_headers()
-        self.wfile.write(b'{"ok":true}')
-
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header("Content-type", "text/plain; charset=utf-8")
-        self.end_headers()
-        self.wfile.write("Fashar Bot Webhook is running!".encode("utf-8"))
+    except Exception as e:
+        print("Webhook Error:", e)
+    return JSONResponse({"ok": True})
