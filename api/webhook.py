@@ -839,9 +839,6 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_ac
         return
 
     m = rows[0]
-
-    
-
     title_en = pick_english_title(m, kind="movie")
     media_key = make_media_key(m, "movie")
     subscribed = is_subscribed(chat_id, "movie", media_key)
@@ -855,10 +852,7 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_ac
     category_ar = format_category_ar(category_raw)
     story_ar = pick_basic_or_tmdb(m, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً.")
     cast_str = format_cast(m.get("cast_members"))
-
     views_count = record_and_get_views("movies", int(movie_id), m.get("views"))
-    # وأضف في lines:
-    lines.append(f"👁 المشاهدات: <b>{esc(views_count)}</b>")
 
     lines = [f"🎬 <b>{esc(title_en)}</b>"]
     if yr_display:
@@ -874,6 +868,7 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_ac
     if m.get("language"):
         lines.append(f"🌐 اللغة: <b>{esc(m['language'])}</b>")
     lines.append(f"🏷 التصنيف: <b>{esc(category_ar)}</b>")
+    lines.append(f"👁 المشاهدات: <b>{esc(views_count)}</b>")
     if cast_str:
         lines.append(f"🎭 طاقم العمل: {esc(cast_str)}")
     lines.append(f"\n📝 <b>الوصف:</b>\n{esc(story_ar)}")
