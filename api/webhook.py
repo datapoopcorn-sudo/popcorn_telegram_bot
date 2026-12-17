@@ -212,6 +212,60 @@ def answer_callback(callback_id: str, text: str = ""):
     tg_post("answerCallbackQuery", payload)
 
 
+USED_CALLBACKS = {}
+
+
+def clear_message_markup(chat_id: int, message_id: int):
+    if not chat_id or not message_id:
+        return
+    tg_post(
+        "editMessageReplyMarkup",
+        {
+            "chat_id": int(chat_id),
+            "message_id": int(message_id),
+            "reply_markup": {"inline_keyboard": []},
+        },
+    )
+
+
+def consume_button_once(callback_id: str, chat_id: int, message_id: int, data: str, persist_db: bool = True) -> bool:
+    """
+    يرجع True لو الضغطة جديدة ومسموح تنفيذها،
+    ويرجع False لو الزر اتضغط عليه قبل كده على نفس الرسالة أو نفس callback_id.
+    """
+    now = time.monotonic()
+    # تنظيف الكاش المحلي القديم كل فترة
+    if len(USED_CALLBACKS) > 4000:
+        cutoff = now - 3600.0
+        for k, ts in [item for item in USED_CALLBACKS.items() if item[1] < cutoff]:
+            USED_CALLBACKS.pop(k, None)
+
+    cb_unique = f"cbid:{callback_id}"
+    btn_unique = f"btn:{int(chat_id)}:{int(message_id or 0)}:{data}"
+
+    if cb_unique in USED_CALLBACKS or btn_unique in USED_CALLBACKS:
+        return False
+
+    USED_CALLBACKS[cb_unique] = now
+    USED_CALLBACKS[btn_unique] = now
+
+    if persist_db and SUPABASE_REST and SUPABASE_API_KEY:
+        safe_key = quote(btn_unique[:180])
+        existing = sb_get(f"/bot_used_callbacks?select=callback_key&callback_key=eq.{safe_key}&limit=1")
+        if existing:
+            return False
+        http_json_request(
+            "POST",
+            f"{SUPABASE_REST}/bot_used_callbacks",
+            payload={
+                "callback_key": btn_unique[:180],
+                "chat_id": int(chat_id),
+            },
+            extra_headers={**HEADERS_SB, "Prefer": "resolution=ignore-duplicates,return=minimal"},
+        )
+
+    return True
+
 # ==========================================
 # النصوص والأسماء الإنجليزية والتصنيفات
 # ==========================================
@@ -1543,8 +1597,8 @@ def handle_update(update: dict):
             answer_callback(cb_id)
             return
 
-        if is_duplicate_action(f"cb:{chat_id}:{data}", cooldown_sec=1.3):
-            answer_callback(cb_id, "برجاء الانتظار...")
+        if not consume_button_once(cb_id, chat_id, message_id, data, persist_db=True):
+            answer_callback(cb_id, "تم استخدام هذا الزر مسبقاً")
             return
 
         register_or_touch_user(
@@ -1588,6 +1642,7 @@ def handle_update(update: dict):
                 f"{SUPABASE_REST}/bot_subscriptions?id=eq.{int(sub_id)}&chat_id=eq.{chat_id}",
                 extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
             )
+            clear_message_markup(chat_id, message_id)
             answer_callback(cb_id, "تم إلغاء المتابعة")
             show_my_subscriptions(chat_id, page=int(pg), message_id=message_id)
 
@@ -1598,6 +1653,7 @@ def handle_update(update: dict):
                 title_en = pick_english_title(rows[0], "movie")
                 mkey = make_media_key(rows[0], "movie")
                 now_sub = toggle_subscription(chat_id, "movie", mkey, title_en, "available")
+                clear_message_markup(chat_id, message_id)
                 answer_callback(cb_id, "تمت متابعة الفيلم 🔔" if now_sub else "تم إلغاء المتابعة 🔕")
             else:
                 answer_callback(cb_id, "غير متاح")
@@ -1614,6 +1670,7 @@ def handle_update(update: dict):
                 )
                 latest_tag = f"S{eps[0]['season_number']}E{eps[0]['episode_number']}" if eps else ""
                 now_sub = toggle_subscription(chat_id, "series", mkey, title_en, latest_tag)
+                clear_message_markup(chat_id, message_id)
                 answer_callback(cb_id, "تمت متابعة المسلسل 🔔" if now_sub else "تم إلغاء المتابعة 🔕")
             else:
                 answer_callback(cb_id, "غير متاح")

@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>لوحة تحكم مدير بوت فشار</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #121826;
+      --card-2: #192235;
+      --border: #26324d;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #e50914;
+      --primary-hover: #ff1e29;
+      --success: #10b981;
+      --warn: #f59e0b;
+      --info: #3b82f6;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: 'Cairo', sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      min-height: 100vh;
+    }
+    .container { max-width: 1200px; margin: 0 auto; padding: 16px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 12px; margin-bottom: 18px;
+      background: var(--card); border: 1px solid var(--border);
+      padding: 14px 18px; border-radius: 14px;
+    }
+    header h1 { margin: 0; font-size: 20px; display: flex; align-items: center; gap: 8px; }
+    .btn {
+      background: var(--card-2); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 10px; cursor: pointer; font-weight: 700;
+      font-size: 13px; transition: 0.2s;
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-danger { background: rgba(239,68,68,.15); border-color: var(--danger); color: #fca5a5; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+    /* Tabs */
+    .tabs {
+      display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 16px;
+    }
+    .tab {
+      white-space: nowrap; background: var(--card); color: var(--muted);
+      border: 1px solid var(--border); padding: 9px 15px; border-radius: 10px;
+      cursor: pointer; font-weight: 700; font-size: 13px;
+    }
+    .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px; margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border);
+      padding: 16px; border-radius: 14px;
+    }
+    .kpi .label { color: var(--muted); font-size: 13px; }
+    .kpi .val { font-size: 28px; font-weight: 800; margin-top: 4px; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .panel {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px; margin-bottom: 14px;
+    }
+    .panel h3 { margin: 0 0 12px 0; font-size: 16px; }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center;
+    }
+    input, select, textarea {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      padding: 9px 12px; border-radius: 10px; font-size: 13px; outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+    .toolbar input[type="text"] { flex: 1; min-width: 180px; }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: right; }
+    th { color: var(--muted); font-weight: 700; white-space: nowrap; }
+    tr:hover td { background: rgba(255,255,255,.02); }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700;
+    }
+    .b-warn { background: rgba(245,158,11,.15); color: #fcd34d; }
+    .b-ok { background: rgba(16,185,129,.15); color: #6ee7b7; }
+    .b-info { background: rgba(59,130,246,.15); color: #93c5fd; }
+
+    /* Login */
+    #loginBox {
+      max-width: 400px; margin: 90px auto; background: var(--card);
+      border: 1px solid var(--border); padding: 24px; border-radius: 16px; text-align: center;
+    }
+    #loginBox input { width: 100%; margin: 12px 0; text-align: center; }
+
+    /* Modal */
+    .modal-bg {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,.72);
+      z-index: 999; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; padding: 20px;
+    }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .field input, .field textarea, .field select { width: 100%; }
+    .full { grid-column: 1 / -1; }
+    .toast {
+      position: fixed; bottom: 20px; left: 20px; background: var(--card-2);
+      border: 1px solid var(--primary); color: #fff; padding: 10px 16px;
+      border-radius: 10px; font-weight: 700; display: none; z-index: 1000;
+    }
+    .hidden { display: none !important; }
+    .pagination { display: flex; gap: 8px; align-items: center; justify-content: center; margin-top: 12px; }
+  </style>
+</head>
+<body>
+
+<div id="loginBox">
+  <h2>🍿 لوحة تحكم بوت فشار</h2>
+  <p style="color:var(--muted);font-size:13px;">أدخل مفتاح المدير (ADMIN_KEY) للمتابعة</p>
+  <input type="password" id="adminKeyInput" placeholder="••••••••••••" />
+  <button class="btn btn-primary" style="width:100%;" onclick="doLogin()">دخول للوحة التحكم</button>
+  <div id="loginErr" style="color:#fca5a5;font-size:12px;margin-top:8px;"></div>
+</div>
+
+<div id="app" class="container hidden">
+  <header>
+    <h1>🍿 لوحة تحكم مدير بوت فشار</h1>
+    <div style="display:flex;gap:8px;">
+      <button class="btn" onclick="refreshCurrent()">🔄 تحديث</button>
+      <button class="btn btn-danger" onclick="logout()">خروج</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="stats" onclick="switchTab('stats')">📊 الإحصائيات</button>
+    <button class="tab" data-tab="movies" onclick="switchTab('movies')">🎬 الأفلام</button>
+    <button class="tab" data-tab="series" onclick="switchTab('series')">📺 المسلسلات والحلقات</button>
+    <button class="tab" data-tab="users" onclick="switchTab('users')">👥 المستخدمون والمتابعات</button>
+    <button class="tab" data-tab="broadcast" onclick="switchTab('broadcast')">📢 البث والإشعارات</button>
+  </div>
+
+  <!-- الإحصائيات -->
+  <section id="tab-stats">
+    <div class="kpi-grid" id="kpiGrid"></div>
+    <div class="panel">
+      <h3>🩺 فاحص جودة البيانات (النواقص)</h3>
+      <div class="toolbar" id="healthBadges"></div>
+    </div>
+    <div class="grid-2">
+      <div class="panel">
+        <h3>🔥 أكثر الأفلام مشاهدة</h3>
+        <div class="table-wrap"><table id="topMoviesTbl"></table></div>
+      </div>
+      <div class="panel">
+        <h3>🔔 أكثر الأعمال متابعة</h3>
+        <div class="table-wrap"><table id="topSubsTbl"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- الأفلام -->
+  <section id="tab-movies" class="hidden">
+    <div class="panel">
+      <div class="toolbar">
+        <input type="text" id="movieSearch" placeholder="ابحث باسم الفيلم..." onkeydown="if(event.key==='Enter')loadMovies(0)" />
+        <select id="movieFilter" onchange="loadMovies(0)">
+          <option value="">الكل</option>
+          <option value="no_story">بدون وصف</option>
+          <option value="no_cover">بدون بوستر</option>
+          <option value="no_dl">بدون روابط تحميل</option>
+        </select>
+        <button class="btn" onclick="loadMovies(0)">🔎 بحث</button>
+        <button class="btn btn-primary" onclick="openCreateModal('movies')">➕ إضافة فيلم</button>
+      </div>
+      <div class="table-wrap"><table id="moviesTbl"></table></div>
+      <div class="pagination" id="moviesPager"></div>
+    </div>
+  </section>
+
+  <!-- المسلسلات -->
+  <section id="tab-series" class="hidden">
+    <div class="panel">
+      <div class="toolbar">
+        <input type="text" id="seriesSearch" placeholder="ابحث باسم المسلسل..." onkeydown="if(event.key==='Enter')loadSeries(0)" />
+        <select id="seriesFilter" onchange="loadSeries(0)">
+          <option value="">الكل</option>
+          <option value="no_story">بدون وصف</option>
+          <option value="no_cover">بدون بوستر</option>
+        </select>
+        <button class="btn" onclick="loadSeries(0)">🔎 بحث</button>
+        <button class="btn btn-primary" onclick="openCreateModal('series')">➕ إضافة مسلسل</button>
+      </div>
+      <div class="table-wrap"><table id="seriesTbl"></table></div>
+      <div class="pagination" id="seriesPager"></div>
+    </div>
+    <div class="panel hidden" id="episodesPanel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3 id="epPanelTitle" style="margin:0;">حلقات المسلسل</h3>
+        <button class="btn btn-sm" onclick="document.getElementById('episodesPanel').classList.add('hidden')">إغلاق</button>
+      </div>
+      <div class="table-wrap"><table id="episodesTbl"></table></div>
+    </div>
+  </section>
+
+  <!-- المستخدمون والمتابعات -->
+  <section id="tab-users" class="hidden">
+    <div class="grid-2">
+      <div class="panel">
+        <h3>👥 أحدث المستخدمين</h3>
+        <div class="table-wrap"><table id="usersTbl"></table></div>
+      </div>
+      <div class="panel">
+        <h3>🔔 المتابعات النشطة</h3>
+        <div class="table-wrap"><table id="subsTbl"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- البث -->
+  <section id="tab-broadcast" class="hidden">
+    <div class="panel" style="max-width:650px;">
+      <h3>📢 إرسال إشعار جماعي عبر البوت</h3>
+      <div class="field" style="margin-bottom:10px;">
+        <label>الفئة المستهدفة</label>
+        <select id="bcTarget">
+          <option value="all">جميع المستخدمين المسجلين</option>
+          <option value="subscribers">المشتركون في المتابعات فقط</option>
+        </select>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label>الحد الأقصى للإرسال في المرة الواحدة</label>
+        <input type="number" id="bcLimit" value="100" min="1" max="500" />
+      </div>
+      <div class="field" style="margin-bottom:12px;">
+        <label>نص الرسالة (يدعم HTML مثل &lt;b&gt;...&lt;/b&gt;)</label>
+        <textarea id="bcText" rows="5" placeholder="مثال: 🍿 تم إضافة <b>فيلم جديد</b> الآن في البوت!"></textarea>
+      </div>
+      <button class="btn btn-primary" onclick="sendBroadcast()">🚀 إرسال الآن</button>
+      <div id="bcResult" style="margin-top:12px;font-size:13px;color:var(--muted);"></div>
+    </div>
+  </section>
+</div>
+
+<!-- Modal تعديل / إضافة -->
+<div class="modal-bg" id="editModal">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <h3 id="modalTitle" style="margin:0;">تعديل</h3>
+      <button class="btn btn-sm" onclick="closeModal()">✖ إغلاق</button>
+    </div>
+    <div id="modalFields" class="form-grid"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+      <button class="btn" onclick="closeModal()">إلغاء</button>
+      <button class="btn btn-primary" onclick="saveModal()">💾 حفظ التعديلات</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const API_URL = "/api/admin";
+  let ADMIN_KEY = localStorage.getItem("fashar_admin_key") || "";
+  let currentTab = "stats";
+  let currentModal = { mode: "update", table: "movies", id: null };
+
+  const MOVIE_FIELDS = [
+    ["title_en", "الاسم بالإنجليزية", "text"],
+    ["title_ar", "الاسم بالعربية", "text"],
+    ["year", "السنة", "text"],
+    ["rate", "التقييم", "text"],
+    ["duration", "المدة", "text"],
+    ["quality", "الجودة", "text"],
+    ["language", "اللغة", "text"],
+    ["category", "التصنيف", "text"],
+    ["cover_url", "رابط البوستر", "text"],
+    ["trailer_url", "رابط الإعلان", "text"],
+    ["download_720", "تحميل 720p", "text"],
+    ["download_480", "تحميل 480p", "text"],
+    ["download_240", "تحميل 240p", "text"],
+    ["story", "الوصف / القصة", "textarea"],
+  ];
+
+  const SERIES_FIELDS = [
+    ["title_en", "الاسم بالإنجليزية", "text"],
+    ["title_ar", "الاسم بالعربية", "text"],
+    ["release_year", "السنة", "text"],
+    ["rate", "التقييم", "text"],
+    ["status", "الحالة", "text"],
+    ["quality", "الجودة", "text"],
+    ["language", "اللغة", "text"],
+    ["category", "التصنيف", "text"],
+    ["cover_url", "رابط البوستر", "text"],
+    ["trailer_url", "رابط الإعلان", "text"],
+    ["story", "الوصف / القصة", "textarea"],
+  ];
+
+  const EP_FIELDS = [
+    ["name", "اسم الحلقة", "text"],
+    ["air_date", "تاريخ العرض", "text"],
+    ["runtime", "المدة", "text"],
+    ["download_720", "تحميل 720p", "text"],
+    ["download_480", "تحميل 480p", "text"],
+    ["download_240", "تحميل 240p", "text"],
+    ["overview", "الوصف", "textarea"],
+  ];
+
+  function toast(msg) {
+    const t = document.getElementById("toast");
+    t.textContent = msg;
+    t.style.display = "block";
+    setTimeout(() => t.style.display = "none", 2600);
+  }
+
+  async function apiGet(qs) {
+    const r = await fetch(`${API_URL}?${qs}`, { headers: { "X-Admin-Key": ADMIN_KEY } });
+    if (r.status === 401) { logout(); throw new Error("Unauthorized"); }
+    return r.json();
+  }
+
+  async function apiPost(body) {
+    const r = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Key": ADMIN_KEY },
+      body: JSON.stringify(body),
+    });
+    if (r.status === 401) { logout(); throw new Error("Unauthorized"); }
+    return r.json();
+  }
+
+  async function doLogin() {
+    const k = document.getElementById("adminKeyInput").value.trim();
+    if (!k) return;
+    ADMIN_KEY = k;
+    try {
+      const res = await apiGet("action=stats");
+      if (res.ok) {
+        localStorage.setItem("fashar_admin_key", k);
+        document.getElementById("loginBox").classList.add("hidden");
+        document.getElementById("app").classList.remove("hidden");
+        renderStats(res.data);
+      } else {
+        document.getElementById("loginErr").textContent = "مفتاح غير صحيح";
+      }
+    } catch {
+      document.getElementById("loginErr").textContent = "تعذر الدخول، تأكد من ADMIN_KEY في Vercel";
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem("fashar_admin_key");
+    ADMIN_KEY = "";
+    document.getElementById("app").classList.add("hidden");
+    document.getElementById("loginBox").classList.remove("hidden");
+  }
+
+  function switchTab(name) {
+    currentTab = name;
+    document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll("section[id^='tab-']").forEach(s => s.classList.add("hidden"));
+    document.getElementById(`tab-${name}`).classList.remove("hidden");
+    refreshCurrent();
+  }
+
+  function refreshCurrent() {
+    if (currentTab === "stats") loadStats();
+    else if (currentTab === "movies") loadMovies(0);
+    else if (currentTab === "series") loadSeries(0);
+    else if (currentTab === "users") loadUsersAndSubs();
+  }
+
+  async function loadStats() {
+    const res = await apiGet("action=stats");
+    if (res.ok) renderStats(res.data);
+  }
+
+  function renderStats(d) {
+    const c = d.counts || {};
+    document.getElementById("kpiGrid").innerHTML = `
+      <div class="kpi"><div class="label">🎬 الأفلام</div><div class="val">${c.movies ?? 0}</div></div>
+      <div class="kpi"><div class="label">📺 المسلسلات</div><div class="val">${c.series ?? 0}</div></div>
+      <div class="kpi"><div class="label">🎞 الحلقات</div><div class="val">${c.episodes ?? 0}</div></div>
+      <div class="kpi"><div class="label">👥 المستخدمون</div><div class="val">${c.users ?? 0}</div></div>
+      <div class="kpi"><div class="label">🔔 المتابعات</div><div class="val">${c.subscriptions ?? 0}</div></div>
+    `;
+    const h = d.health || {};
+    document.getElementById("healthBadges").innerHTML = `
+      <span class="badge b-warn">أفلام بدون وصف: ${h.movies_no_story ?? 0}</span>
+      <span class="badge b-warn">أفلام بدون بوستر: ${h.movies_no_cover ?? 0}</span>
+      <span class="badge b-warn">أفلام بدون روابط تحميل: ${h.movies_no_dl ?? 0}</span>
+      <span class="badge b-info">مسلسلات بدون وصف: ${h.series_no_story ?? 0}</span>
+      <span class="badge b-info">مسلسلات بدون بوستر: ${h.series_no_cover ?? 0}</span>
+    `;
+    document.getElementById("topMoviesTbl").innerHTML =
+      `<tr><th>الفيلم</th><th>التقييم</th><th>المشاهدات</th></tr>` +
+      (d.top_movies || []).map(m =>
+        `<tr><td>${esc(m.title_en || m.scraped_title || "")}</td><td>⭐ ${esc(m.rate || "-")}</td><td>${m.views ?? 0}</td></tr>`
+      ).join("");
+    document.getElementById("topSubsTbl").innerHTML =
+      `<tr><th>العمل</th><th>النوع</th><th>المتابعين</th></tr>` +
+      (d.top_subs || []).map(s =>
+        `<tr><td>${esc(s.title)}</td><td>${s.media_type === "series" ? "مسلسل" : "فيلم"}</td><td>${s.count}</td></tr>`
+      ).join("");
+  }
+
+  async function loadMovies(page = 0) {
+    const q = encodeURIComponent(document.getElementById("movieSearch").value.trim());
+    const f = encodeURIComponent(document.getElementById("movieFilter").value);
+    const res = await apiGet(`action=list&table=movies&q=${q}&filter=${f}&page=${page}&limit=20`);
+    if (!res.ok) return;
+    window._lastMovies = res.rows || [];
+    document.getElementById("moviesTbl").innerHTML =
+      `<tr><th>#</th><th>الاسم</th><th>السنة</th><th>المشاهدات</th><th>الحالة</th><th>إجراءات</th></tr>` +
+      window._lastMovies.map((m, i) => `
+        <tr>
+          <td>${m.id}</td>
+          <td><b>${esc(m.title_en || m.scraped_title || "")}</b></td>
+          <td>${esc(m.year || m.scraped_year || "-")}</td>
+          <td>${m.views ?? 0}</td>
+          <td>${m.download_720 || m.download_480 || m.download_240 ? '<span class="badge b-ok">روابط</span>' : '<span class="badge b-warn">ناقص</span>'}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-sm" onclick="openEditModal('movies', window._lastMovies[${i}])">✏️ تعديل</button>
+            <button class="btn btn-sm btn-danger" onclick="delItem('movies', ${m.id}, () => loadMovies(${page}))">🗑</button>
+          </td>
+        </tr>`).join("");
+    renderPager("moviesPager", page, res.total, res.limit, loadMovies);
+  }
+
+  async function loadSeries(page = 0) {
+    const q = encodeURIComponent(document.getElementById("seriesSearch").value.trim());
+    const f = encodeURIComponent(document.getElementById("seriesFilter").value);
+    const res = await apiGet(`action=list&table=series&q=${q}&filter=${f}&page=${page}&limit=20`);
+    if (!res.ok) return;
+    window._lastSeries = res.rows || [];
+    document.getElementById("seriesTbl").innerHTML =
+      `<tr><th>#</th><th>الاسم</th><th>السنة</th><th>المواسم</th><th>إجراءات</th></tr>` +
+      window._lastSeries.map((s, i) => `
+        <tr>
+          <td>${s.id}</td>
+          <td><b>${esc(s.title_en || s.parsed_title || "")}</b></td>
+          <td>${esc(s.release_year || "-")}</td>
+          <td>${esc(s.number_of_seasons || "-")}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-sm" onclick="loadEpisodes(${s.id}, '${esc(s.title_en || s.parsed_title || "")}')">📂 الحلقات</button>
+            <button class="btn btn-sm" onclick="openEditModal('series', window._lastSeries[${i}])">✏️ تعديل</button>
+            <button class="btn btn-sm btn-danger" onclick="delItem('series', ${s.id}, () => loadSeries(${page}))">🗑</button>
+          </td>
+        </tr>`).join("");
+    renderPager("seriesPager", page, res.total, res.limit, loadSeries);
+  }
+
+  async function loadEpisodes(seriesId, title) {
+    const res = await apiGet(`action=episodes&series_id=${seriesId}`);
+    if (!res.ok) return;
+    window._lastEps = res.rows || [];
+    document.getElementById("episodesPanel").classList.remove("hidden");
+    document.getElementById("epPanelTitle").textContent = `حلقات: ${title} (${window._lastEps.length})`;
+    document.getElementById("episodesTbl").innerHTML =
+      `<tr><th>موسم</th><th>حلقة</th><th>الاسم</th><th>المشاهدات</th><th>إجراءات</th></tr>` +
+      window._lastEps.map((e, i) => `
+        <tr>
+          <td>S${e.season_number}</td><td>E${e.episode_number}</td>
+          <td>${esc(e.name || "-")}</td><td>${e.views ?? 0}</td>
+          <td>
+            <button class="btn btn-sm" onclick="openEditModal('episodes', window._lastEps[${i}])">✏️</button>
+            <button class="btn btn-sm btn-danger" onclick="delItem('episodes', ${e.id}, () => loadEpisodes(${seriesId}, '${esc(title)}'))">🗑</button>
+          </td>
+        </tr>`).join("");
+  }
+
+  async function loadUsersAndSubs() {
+    const [uRes, sRes] = await Promise.all([apiGet("action=users"), apiGet("action=subs")]);
+    if (uRes.ok) {
+      document.getElementById("usersTbl").innerHTML =
+        `<tr><th>Chat ID</th><th>الاسم</th><th>اليوزر</th></tr>` +
+        (uRes.rows || []).map(u => `<tr><td>${u.chat_id}</td><td>${esc(u.first_name || "-")}</td><td>@${esc(u.username || "-")}</td></tr>`).join("");
+    }
+    if (sRes.ok) {
+      document.getElementById("subsTbl").innerHTML =
+        `<tr><th>المستخدم</th><th>العمل</th><th>إجراء</th></tr>` +
+        (sRes.rows || []).map(s => `
+          <tr>
+            <td>${s.chat_id}</td>
+            <td>${esc(s.title_en || s.media_key || "")}</td>
+            <td><button class="btn btn-sm btn-danger" onclick="delItem('bot_subscriptions', ${s.id}, loadUsersAndSubs)">إلغاء</button></td>
+          </tr>`).join("");
+    }
+  }
+
+  function renderPager(elId, page, total, limit, fn) {
+    const maxPage = Math.max(0, Math.ceil(total / limit) - 1);
+    document.getElementById(elId).innerHTML = `
+      <button class="btn btn-sm" ${page <= 0 ? "disabled" : ""} onclick="${fn.name}(${page - 1})">⬅️ السابق</button>
+      <span style="font-size:12px;color:var(--muted);">صفحة ${page + 1} من ${maxPage + 1} (الإجمالي: ${total})</span>
+      <button class="btn btn-sm" ${page >= maxPage ? "disabled" : ""} onclick="${fn.name}(${page + 1})">التالي ➡️</button>
+    `;
+  }
+
+  function getFieldsDef(table) {
+    return table === "movies" ? MOVIE_FIELDS : table === "series" ? SERIES_FIELDS : EP_FIELDS;
+  }
+
+  function openEditModal(table, row) {
+    currentModal = { mode: "update", table, id: row.id };
+    document.getElementById("modalTitle").textContent = `تعديل (${table}) #${row.id}`;
+    renderModalForm(getFieldsDef(table), row);
+    document.getElementById("editModal").classList.add("open");
+  }
+
+  function openCreateModal(table) {
+    currentModal = { mode: "create", table, id: null };
+    document.getElementById("modalTitle").textContent = `إضافة جديد في (${table})`;
+    renderModalForm(getFieldsDef(table), {});
+    document.getElementById("editModal").classList.add("open");
+  }
+
+  function renderModalForm(defs, row) {
+    document.getElementById("modalFields").innerHTML = defs.map(([k, label, type]) => `
+      <div class="field ${type === "textarea" ? "full" : ""}">
+        <label>${label} (${k})</label>
+        ${type === "textarea"
+          ? `<textarea data-key="${k}" rows="3">${esc(row[k] ?? "")}</textarea>`
+          : `<input type="text" data-key="${k}" value="${esc(row[k] ?? "")}" />`}
+      </div>`).join("");
+  }
+
+  function closeModal() {
+    document.getElementById("editModal").classList.remove("open");
+  }
+
+  async function saveModal() {
+    const fields = {};
+    document.querySelectorAll("#modalFields [data-key]").forEach(el => {
+      const val = el.value.trim();
+      fields[el.dataset.key] = val === "" ? null : val;
+    });
+    const res = await apiPost({
+      action: currentModal.mode,
+      table: currentModal.table,
+      id: currentModal.id,
+      fields,
+    });
+    if (res.ok) {
+      toast("تم الحفظ بنجاح ✅");
+      closeModal();
+      refreshCurrent();
+    } else {
+      toast("حدث خطأ أثناء الحفظ ❌");
+    }
+  }
+
+  async function delItem(table, id, afterFn) {
+    if (!confirm(`متأكد إنك عاوز تحذف العنصر #${id}؟`)) return;
+    const res = await apiPost({ action: "delete", table, id });
+    if (res.ok) { toast("تم الحذف ✅"); afterFn(); }
+    else toast("فشل الحذف ❌");
+  }
+
+  async function sendBroadcast() {
+    const text = document.getElementById("bcText").value.trim();
+    const target = document.getElementById("bcTarget").value;
+    const limit = parseInt(document.getElementById("bcLimit").value || "100", 10);
+    if (!text) return toast("اكتب نص الرسالة أولاً");
+    if (!confirm("متأكد إنك عاوز تبعت الرسالة دي؟")) return;
+    document.getElementById("bcResult").textContent = "جاري الإرسال...";
+    const res = await apiPost({ action: "broadcast", text, target, limit });
+    if (res.ok) {
+      const r = res.result;
+      document.getElementById("bcResult").innerHTML =
+        `✅ تم الإرسال: <b>${r.sent}</b> | ❌ فشل: <b>${r.failed}</b> | الإجمالي: <b>${r.total}</b>`;
+      toast("تم تنفيذ الإرسال");
+    }
+  }
+
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+  }
+
+  if (ADMIN_KEY) {
+    apiGet("action=stats").then(res => {
+      if (res.ok) {
+        document.getElementById("loginBox").classList.add("hidden");
+        document.getElementById("app").classList.remove("hidden");
+        renderStats(res.data);
+      }
+    }).catch(() => {});
+  }
+</script>
+</body>
+</html>

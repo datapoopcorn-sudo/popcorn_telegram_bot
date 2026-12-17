@@ -1,0 +1,346 @@
+import json
+import os
+from http.server import BaseHTTPRequestHandler
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, quote, urlparse
+from urllib.request import Request, urlopen
+
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+SUPABASE_PROJECT_ID = os.environ.get("SUPABASE_PROJECT_ID", "").strip()
+SUPABASE_API_KEY = os.environ.get("SUPABASE_API_KEY", "").strip()
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "").strip()
+
+TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}" if BOT_TOKEN else ""
+SUPABASE_REST = (
+    f"https://{SUPABASE_PROJECT_ID}.supabase.co/rest/v1"
+    if SUPABASE_PROJECT_ID
+    else ""
+)
+
+HEADERS_SB = {
+    "apikey": SUPABASE_API_KEY,
+    "Authorization": f"Bearer {SUPABASE_API_KEY}",
+    "Content-Type": "application/json",
+    "Prefer": "return=representation",
+}
+
+
+def http_req(method: str, url: str, payload=None, extra_headers: dict = None):
+    if not url:
+        return None, 500
+    headers = {"User-Agent": "FasharAdmin/1.0"}
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    if extra_headers:
+        headers.update(extra_headers)
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            content_range = resp.headers.get("Content-Range", "")
+            parsed = json.loads(raw) if raw else {}
+            if isinstance(parsed, dict) and content_range:
+                parsed["_content_range"] = content_range
+            return (parsed, resp.status, content_range)
+    except HTTPError as e:
+        try:
+            err_body = e.read().decode("utf-8")
+        except Exception:
+            err_body = str(e)
+        print(f"HTTP {method} {e.code} ({url}):", err_body)
+        return None, e.code, ""
+    except (URLError, Exception) as e:
+        print(f"HTTP {method} Error ({url}):", e)
+        return None, 500, ""
+
+
+def sb_count(table: str, filter_qs: str = "") -> int:
+    q = f"?select=id&limit=1"
+    if filter_qs:
+        q += f"&{filter_qs}"
+    _, status, cr = http_req(
+        "GET",
+        f"{SUPABASE_REST}/{table}{q}",
+        extra_headers={**HEADERS_SB, "Prefer": "count=exact"},
+    )
+    if cr and "/" in cr:
+        try:
+            return int(cr.split("/")[1])
+        except Exception:
+            return 0
+    return 0
+
+
+def sb_get(path: str):
+    data, status, _ = http_req("GET", f"{SUPABASE_REST}{path}", extra_headers=HEADERS_SB)
+    return data if isinstance(data, list) else []
+
+
+def check_auth(headers, qs) -> bool:
+    if not ADMIN_KEY:
+        return False
+    tok = (headers.get("X-Admin-Key") or "").strip()
+    if not tok:
+        tok = (qs.get("key", [""])[0] or "").strip()
+    return tok == ADMIN_KEY
+
+
+def get_dashboard_stats():
+    total_movies = sb_count("movies")
+    total_series = sb_count("series")
+    total_episodes = sb_count("episodes")
+    total_users = sb_count("bot_users")
+    total_subs = sb_count("bot_subscriptions")
+
+    # جودة البيانات (النواقص)
+    movies_no_story = sb_count("movies", "or=(story.is.null,story.eq.)")
+    movies_no_cover = sb_count("movies", "or=(cover_url.is.null,cover_url.eq.)")
+    movies_no_dl = sb_count("movies", "and=(download_720.is.null,download_480.is.null,download_240.is.null)")
+    series_no_story = sb_count("series", "or=(story.is.null,story.eq.)")
+    series_no_cover = sb_count("series", "or=(cover_url.is.null,cover_url.eq.)")
+
+    top_movies = sb_get(
+        "/movies?select=id,title_en,scraped_title,year,rate,views,cover_url&order=views.desc.nullslast&limit=10"
+    )
+    top_episodes = sb_get(
+        "/episodes?select=id,series_id,season_number,episode_number,name,views&order=views.desc.nullslast&limit=10"
+    )
+    recent_users = sb_get(
+        "/bot_users?select=chat_id,username,first_name,last_seen,search_mode&order=last_seen.desc.nullslast&limit=12"
+    )
+
+    # أكثر الأعمال متابعة
+    subs_all = sb_get("/bot_subscriptions?select=media_type,media_key,title_en&limit=500")
+    sub_counts = {}
+    for s in subs_all:
+        k = (s.get("media_type"), s.get("title_en") or s.get("media_key") or "غير معروف")
+        sub_counts[k] = sub_counts.get(k, 0) + 1
+    top_subs = [
+        {"media_type": k[0], "title": k[1], "count": v}
+        for k, v in sorted(sub_counts.items(), key=lambda x: x[1], reverse=True)[:10]
+    ]
+
+    return {
+        "counts": {
+            "movies": total_movies,
+            "series": total_series,
+            "episodes": total_episodes,
+            "users": total_users,
+            "subscriptions": total_subs,
+        },
+        "health": {
+            "movies_no_story": movies_no_story,
+            "movies_no_cover": movies_no_cover,
+            "movies_no_dl": movies_no_dl,
+            "series_no_story": series_no_story,
+            "series_no_cover": series_no_cover,
+        },
+        "top_movies": top_movies,
+        "top_episodes": top_episodes,
+        "top_subs": top_subs,
+        "recent_users": recent_users,
+    }
+
+
+def list_media(table: str, q: str = "", filter_mode: str = "", page: int = 0, limit: int = 20):
+    offset = max(0, page) * limit
+    if table == "movies":
+        select = "id,title_en,scraped_title,title_ar,year,scraped_year,rate,views,quality,language,category,cover_url,download_720,download_480,download_240,trailer_url,story,duration"
+        search_fields = ["title_en", "scraped_title", "title_ar"]
+    elif table == "series":
+        select = "id,title_en,parsed_title,title_ar,release_year,rate,quality,language,category,cover_url,trailer_url,story,status,number_of_seasons,number_of_episodes"
+        search_fields = ["title_en", "parsed_title", "title_ar"]
+    else:
+        return [], 0
+
+    filters = []
+    if q:
+        eq = quote(f"*{q}*")
+        ors = ",".join([f"{f}.ilike.{eq}" for f in search_fields])
+        filters.append(f"or=({ors})")
+
+    if filter_mode == "no_story":
+        filters.append("or=(story.is.null,story.eq.)")
+    elif filter_mode == "no_cover":
+        filters.append("or=(cover_url.is.null,cover_url.eq.)")
+    elif filter_mode == "no_dl" and table == "movies":
+        filters.append("and=(download_720.is.null,download_480.is.null,download_240.is.null)")
+
+    qs = f"?select={select}&order=id.desc&offset={offset}&limit={limit}"
+    if filters:
+        qs += "&" + "&".join(filters)
+
+    data, status, cr = http_req(
+        "GET",
+        f"{SUPABASE_REST}/{table}{qs}",
+        extra_headers={**HEADERS_SB, "Prefer": "count=exact"},
+    )
+    total = 0
+    if cr and "/" in cr:
+        try:
+            total = int(cr.split("/")[1])
+        except Exception:
+            total = 0
+    return (data if isinstance(data, list) else []), total
+
+
+def send_broadcast(text: str, target: str = "all", limit: int = 200):
+    if not TG_API or not text.strip():
+        return {"sent": 0, "failed": 0, "total": 0}
+
+    if target == "subscribers":
+        rows = sb_get(f"/bot_subscriptions?select=chat_id&limit=1000")
+        chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
+    else:
+        rows = sb_get(f"/bot_users?select=chat_id&order=last_seen.desc.nullslast&limit={limit}")
+        chat_ids = [int(r["chat_id"]) for r in rows if r.get("chat_id")]
+
+    sent = 0
+    failed = 0
+    for cid in chat_ids:
+        res, status, _ = http_req(
+            "POST",
+            f"{TG_API}/sendMessage",
+            payload={
+                "chat_id": cid,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": False,
+            },
+        )
+        if res and res.get("ok"):
+            sent += 1
+        else:
+            failed += 1
+
+    return {"sent": sent, "failed": failed, "total": len(chat_ids)}
+
+
+class handler(BaseHTTPRequestHandler):
+    def _send_json(self, code: int, obj: dict):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Key")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self._send_json(200, {"ok": True})
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        if not check_auth(self.headers, qs):
+            self._send_json(401, {"ok": False, "error": "Unauthorized: invalid ADMIN_KEY"})
+            return
+
+        action = (qs.get("action", ["stats"])[0] or "stats").strip()
+
+        if action == "stats":
+            self._send_json(200, {"ok": True, "data": get_dashboard_stats()})
+
+        elif action == "list":
+            table = (qs.get("table", ["movies"])[0] or "movies").strip()
+            q = (qs.get("q", [""])[0] or "").strip()
+            fmode = (qs.get("filter", [""])[0] or "").strip()
+            page = int((qs.get("page", ["0"])[0] or "0"))
+            limit = min(50, max(5, int((qs.get("limit", ["20"])[0] or "20"))))
+            rows, total = list_media(table, q=q, filter_mode=fmode, page=page, limit=limit)
+            self._send_json(200, {"ok": True, "rows": rows, "total": total, "page": page, "limit": limit})
+
+        elif action == "episodes":
+            sid = int(qs.get("series_id", ["0"])[0] or "0")
+            rows = sb_get(
+                f"/episodes?select=id,series_id,season_number,episode_number,name,air_date,runtime,views,download_720,download_480,download_240,is_last_episode,overview"
+                f"&series_id=eq.{sid}&order=season_number.asc,episode_number.asc&limit=300"
+            )
+            self._send_json(200, {"ok": True, "rows": rows})
+
+        elif action == "users":
+            q = (qs.get("q", [""])[0] or "").strip()
+            qs_url = "/bot_users?select=chat_id,username,first_name,last_seen,search_mode&order=last_seen.desc.nullslast&limit=100"
+            if q:
+                eq = quote(f"*{q}*")
+                qs_url += f"&or=(username.ilike.{eq},first_name.ilike.{eq})"
+            rows = sb_get(qs_url)
+            self._send_json(200, {"ok": True, "rows": rows})
+
+        elif action == "subs":
+            rows = sb_get("/bot_subscriptions?select=id,chat_id,media_type,media_key,title_en,last_known_state&order=id.desc&limit=150")
+            self._send_json(200, {"ok": True, "rows": rows})
+
+        else:
+            self._send_json(400, {"ok": False, "error": "Unknown action"})
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        if not check_auth(self.headers, qs):
+            self._send_json(401, {"ok": False, "error": "Unauthorized"})
+            return
+
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        action = (body.get("action") or "").strip()
+
+        if action == "update":
+            table = body.get("table")
+            row_id = int(body.get("id") or 0)
+            fields = body.get("fields") or {}
+            if table not in ("movies", "series", "episodes") or not row_id or not isinstance(fields, dict):
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            res, status, _ = http_req(
+                "PATCH",
+                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
+                payload=fields,
+                extra_headers=HEADERS_SB,
+            )
+            self._send_json(200 if status in (200, 204) else 500, {"ok": status in (200, 204), "result": res})
+
+        elif action == "create":
+            table = body.get("table")
+            fields = body.get("fields") or {}
+            if table not in ("movies", "series", "episodes") or not isinstance(fields, dict):
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            res, status, _ = http_req(
+                "POST",
+                f"{SUPABASE_REST}/{table}",
+                payload=fields,
+                extra_headers=HEADERS_SB,
+            )
+            self._send_json(200 if status in (200, 201) else 500, {"ok": status in (200, 201), "result": res})
+
+        elif action == "delete":
+            table = body.get("table")
+            row_id = int(body.get("id") or 0)
+            if table not in ("movies", "series", "episodes", "bot_subscriptions") or not row_id:
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            _, status, _ = http_req(
+                "DELETE",
+                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
+                extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+            )
+            self._send_json(200 if status in (200, 204) else 500, {"ok": status in (200, 204)})
+
+        elif action == "broadcast":
+            text = (body.get("text") or "").strip()
+            target = (body.get("target") or "all").strip()
+            limit = min(500, max(1, int(body.get("limit") or 200)))
+            result = send_broadcast(text=text, target=target, limit=limit)
+            self._send_json(200, {"ok": True, "result": result})
+
+        else:
+            self._send_json(400, {"ok": False, "error": "Unknown action"})
