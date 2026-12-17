@@ -62,6 +62,30 @@ LANGUAGE_OPTIONS = [
 # ==========================================
 # الشبكة وتليجرام
 # ==========================================
+
+import time
+
+RECENT_CLICKS = {}
+RECENT_MESSAGES = {}
+
+def delete_message(chat_id: int, message_id: int):
+    if not chat_id or not message_id:
+        return
+    tg_post("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+
+
+def is_duplicate_action(key: str, cooldown_sec: float = 1.4) -> bool:
+    now = time.monotonic()
+    last = RECENT_CLICKS.get(key, 0.0)
+    if now - last < cooldown_sec:
+        return True
+    RECENT_CLICKS[key] = now
+    if len(RECENT_CLICKS) > 2000:
+        cutoff = now - 30.0
+        for k in [k for k, ts in RECENT_CLICKS.items() if ts < cutoff]:
+            RECENT_CLICKS.pop(k, None)
+    return False
+
 def http_json_request(method: str, url: str, payload: dict = None, extra_headers: dict = None):
     if not url:
         return None
@@ -88,22 +112,19 @@ def tg_post(method: str, payload: dict):
     return http_json_request("POST", f"{TG_API}/{method}", payload=payload)
 
 
-def send_message(chat_id: int, text: str, reply_markup: dict = None, message_id: int = None):
+def send_message(
+    chat_id: int,
+    text: str,
+    reply_markup: dict = None,
+    message_id: int = None,
+    delete_prev: bool = True,
+):
     if len(text) > 4000:
         text = text[:3997] + "..."
-    if message_id:
-        payload = {
-            "chat_id": chat_id,
-            "message_id": message_id,
-            "text": text,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        }
-        if reply_markup:
-            payload["reply_markup"] = reply_markup
-        res = tg_post("editMessageText", payload)
-        if res and res.get("ok"):
-            return
+
+    prev_id = message_id or RECENT_MESSAGES.get(chat_id)
+    if delete_prev and prev_id:
+        delete_message(chat_id, prev_id)
 
     payload = {
         "chat_id": chat_id,
@@ -113,12 +134,29 @@ def send_message(chat_id: int, text: str, reply_markup: dict = None, message_id:
     }
     if reply_markup:
         payload["reply_markup"] = reply_markup
-    tg_post("sendMessage", payload)
+
+    res = tg_post("sendMessage", payload)
+    if res and res.get("ok") and isinstance(res.get("result"), dict):
+        new_mid = res["result"].get("message_id")
+        if new_mid:
+            RECENT_MESSAGES[chat_id] = new_mid
 
 
-def send_photo(chat_id: int, photo_url: str, caption: str, reply_markup: dict = None):
+def send_photo(
+    chat_id: int,
+    photo_url: str,
+    caption: str,
+    reply_markup: dict = None,
+    message_id: int = None,
+    delete_prev: bool = True,
+):
     if len(caption) > 1015:
         caption = caption[:1012] + "..."
+
+    prev_id = message_id or RECENT_MESSAGES.get(chat_id)
+    if delete_prev and prev_id:
+        delete_message(chat_id, prev_id)
+
     payload = {
         "chat_id": chat_id,
         "photo": photo_url,
@@ -127,9 +165,15 @@ def send_photo(chat_id: int, photo_url: str, caption: str, reply_markup: dict = 
     }
     if reply_markup:
         payload["reply_markup"] = reply_markup
+
     res = tg_post("sendPhoto", payload)
-    if not res or not res.get("ok"):
-        send_message(chat_id, caption, reply_markup=reply_markup)
+    if res and res.get("ok") and isinstance(res.get("result"), dict):
+        new_mid = res["result"].get("message_id")
+        if new_mid:
+            RECENT_MESSAGES[chat_id] = new_mid
+        return
+
+    send_message(chat_id, caption, reply_markup=reply_markup, delete_prev=False)
 
 
 def answer_callback(callback_id: str, text: str = ""):
@@ -408,15 +452,48 @@ def fetch_by_genre(genre_en: str, offset: int = 0, limit: int = PAGE_SIZE) -> tu
     items = [{"kind": "movie", "row": r} for r in rows]
     return items[:limit], len(items) > limit
 
+def resolve_media_language(row: dict) -> str:
+    # الأولوية للغة الأساسية المسحوبة في عمود language، ثم حقول TMDB كبديل
+    lang = pick_basic_or_tmdb(
+        row,
+        basic_keys=["language"],
+        tmdb_keys=["tmdb_language", "original_language"],
+        default="",
+    )
+    return str(lang).strip()
+
 
 def fetch_by_language(lang_name: str, offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
     q = quote(f"*{lang_name}*")
-    rows = sb_get(
-        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating"
-        f"&language.ilike.{q}&order=id.desc&offset={offset}&limit={limit + 1}"
+    # نبحث أولاً في language (الأساسي) مع سحب original_language كاحتياطي
+    movies = sb_get(
+        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating,language,original_language"
+        f"&or=(language.ilike.{q},and(language.is.null,original_language.ilike.{q}))"
+        f"&order=id.desc&offset={offset}&limit={limit + 1}"
     )
-    items = [{"kind": "movie", "row": r} for r in rows]
-    return items[:limit], len(items) > limit
+    series = sb_get(
+        f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,language,original_language"
+        f"&or=(language.ilike.{q},and(language.is.null,original_language.ilike.{q}))"
+        f"&order=id.desc&offset={offset}&limit={limit + 1}"
+    )
+
+    combined = [{"kind": "movie", "row": r} for r in movies] + [
+        {"kind": "series", "row": r} for r in series
+    ]
+    # فلترة دقيقة: لو language الأساسية موجودة ومختلفة عن lang_name نستبعده
+    filtered = []
+    target = lang_name.lower()
+    for entry in combined:
+        row = entry["row"]
+        base_lang = (row.get("language") or "").strip().lower()
+        fallback_lang = (row.get("original_language") or "").strip().lower()
+        effective = base_lang if base_lang else fallback_lang
+        if target in effective or effective in target:
+            filtered.append(entry)
+
+    page_items = filtered[offset : offset + limit]
+    has_more = (offset + limit) < len(filtered)
+    return page_items, has_more
 
 
 def fetch_latest_movies(offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
@@ -964,20 +1041,23 @@ def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_
         reply_markup=markup,
         message_id=message_id,
     )
-
-
+    
 def handle_update(update: dict):
     if "message" in update:
         msg = update["message"]
         chat_id = msg["chat"]["id"]
         from_user = msg.get("from") or {}
+        text = (msg.get("text") or "").strip()
+
+        if is_duplicate_action(f"msg:{chat_id}:{text}", cooldown_sec=1.2):
+            return
+
         register_or_touch_user(
             chat_id=chat_id,
             username=from_user.get("username") or "",
             first_name=from_user.get("first_name") or "",
         )
 
-        text = (msg.get("text") or "").strip()
         if text.startswith("/start") or text.startswith("/menu"):
             show_main_menu(chat_id)
             return
@@ -1002,16 +1082,19 @@ def handle_update(update: dict):
         message_id = msg_obj.get("message_id")
         data = cb.get("data", "")
 
-        if chat_id:
-            register_or_touch_user(
-                chat_id=chat_id,
-                username=from_user.get("username") or "",
-                first_name=from_user.get("first_name") or "",
-            )
-
         if not chat_id:
             answer_callback(cb_id)
             return
+
+        if is_duplicate_action(f"cb:{chat_id}:{data}", cooldown_sec=1.3):
+            answer_callback(cb_id, "برجاء الانتظار...")
+            return
+
+        register_or_touch_user(
+            chat_id=chat_id,
+            username=from_user.get("username") or "",
+            first_name=from_user.get("first_name") or "",
+        )
 
         if data == "home":
             answer_callback(cb_id)
@@ -1068,7 +1151,10 @@ def handle_update(update: dict):
             if rows:
                 title_en = pick_english_title(rows[0], "series")
                 mkey = make_media_key(rows[0], "series")
-                eps = sb_get(f"/episodes?select=season_number,episode_number&series_id=eq.{sid}&order=season_number.desc,episode_number.desc&limit=1")
+                eps = sb_get(
+                    f"/episodes?select=season_number,episode_number&series_id=eq.{sid}"
+                    f"&order=season_number.desc,episode_number.desc&limit=1"
+                )
                 latest_tag = f"S{eps[0]['season_number']}E{eps[0]['episode_number']}" if eps else ""
                 now_sub = toggle_subscription(chat_id, "series", mkey, title_en, latest_tag)
                 answer_callback(cb_id, "تمت متابعة المسلسل 🔔" if now_sub else "تم إلغاء المتابعة 🔕")
@@ -1174,7 +1260,6 @@ def handle_update(update: dict):
             answer_callback(cb_id)
             _, epid, sn, pg = data.split("_")
             send_episode_links(chat_id, int(epid), season_num=int(sn), ep_page=int(pg))
-
 
 # ==========================================
 # نقطة الدخول لـ Vercel
