@@ -77,14 +77,15 @@ def sb_get(path: str):
     return data if isinstance(data, list) else []
 
 
-def check_auth(headers, qs) -> bool:
+def check_auth(headers, qs) -> tuple[bool, str]:
     if not ADMIN_KEY:
-        return False
+        return False, "ADMIN_KEY is empty in Vercel env"
     tok = (headers.get("X-Admin-Key") or "").strip()
     if not tok:
         tok = (qs.get("key", [""])[0] or "").strip()
-    return tok == ADMIN_KEY
-
+    if tok != ADMIN_KEY:
+        return False, f"Mismatch (received len={len(tok)}, expected len={len(ADMIN_KEY)})"
+    return True, "OK"
 
 def get_dashboard_stats():
     total_movies = sb_count("movies")
@@ -234,8 +235,9 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
-        if not check_auth(self.headers, qs):
-            self._send_json(401, {"ok": False, "error": "Unauthorized: invalid ADMIN_KEY"})
+        ok, reason = check_auth(self.headers, qs)
+        if not ok:
+            self._send_json(401, {"ok": False, "error": reason})
             return
 
         action = (qs.get("action", ["stats"])[0] or "stats").strip()
@@ -279,8 +281,9 @@ class handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
-        if not check_auth(self.headers, qs):
-            self._send_json(401, {"ok": False, "error": "Unauthorized"})
+        ok, reason = check_auth(self.headers, qs)
+        if not ok:
+            self._send_json(401, {"ok": False, "error": reason})
             return
 
         length = int(self.headers.get("Content-Length", 0))
