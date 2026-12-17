@@ -1,11 +1,9 @@
 import json
 import os
+from http.server import BaseHTTPRequestHandler
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-import requests
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
-
-app = FastAPI()
+from urllib.request import Request, urlopen
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 SUPABASE_PROJECT_ID = os.environ.get("SUPABASE_PROJECT_ID", "").strip()
@@ -25,14 +23,44 @@ HEADERS_SB = {
 }
 
 
+def http_json_post(url: str, payload: dict, extra_headers: dict = None):
+    if not url:
+        return None
+    headers = {"Content-Type": "application/json", "User-Agent": "FasharBot/1.0"}
+    if extra_headers:
+        headers.update(extra_headers)
+    data = json.dumps(payload).encode("utf-8")
+    req = Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+    except (HTTPError, URLError, Exception) as e:
+        print(f"POST Error ({url}):", e)
+        return None
+
+
+def http_json_get(url: str, extra_headers: dict = None):
+    if not url:
+        return []
+    headers = {"User-Agent": "FasharBot/1.0"}
+    if extra_headers:
+        headers.update(extra_headers)
+    req = Request(url, headers=headers, method="GET")
+    try:
+        with urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else []
+    except (HTTPError, URLError, Exception) as e:
+        print(f"GET Error ({url}):", e)
+        return []
+
+
 def tg_post(method: str, payload: dict):
     if not TG_API:
         print("BOT_TOKEN is missing")
         return
-    try:
-        requests.post(f"{TG_API}/{method}", json=payload, timeout=10)
-    except Exception as e:
-        print(f"TG Error ({method}):", e)
+    http_json_post(f"{TG_API}/{method}", payload)
 
 
 def send_message(chat_id: int, text: str, reply_markup: dict = None):
@@ -71,14 +99,8 @@ def sb_get(path: str):
     if not SUPABASE_REST or not SUPABASE_API_KEY:
         print("Supabase env vars are missing")
         return []
-    try:
-        r = requests.get(f"{SUPABASE_REST}{path}", headers=HEADERS_SB, timeout=10)
-        if r.status_code == 200:
-            return r.json()
-        print("SB HTTP status:", r.status_code, r.text[:200])
-    except Exception as e:
-        print("SB Error:", e)
-    return []
+    res = http_json_get(f"{SUPABASE_REST}{path}", extra_headers=HEADERS_SB)
+    return res if isinstance(res, list) else []
 
 
 def search_media(query: str):
@@ -337,19 +359,24 @@ def handle_update(update: dict):
             send_episode_links(chat_id, int(data.split("_")[1]))
 
 
-@app.get("/")
-@app.get("/api/webhook")
-async def health_check():
-    return PlainTextResponse("Fashar Bot Webhook is running!")
+class handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        content_length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(content_length)
+        try:
+            update = json.loads(body.decode("utf-8")) if body else {}
+            if isinstance(update, dict):
+                handle_update(update)
+        except Exception as e:
+            print("Webhook Error:", e)
 
+        self.send_response(200)
+        self.send_header("Content-type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"ok":true}')
 
-@app.post("/api/webhook")
-async def telegram_webhook(request: Request):
-    try:
-        body = await request.body()
-        update = json.loads(body.decode("utf-8")) if body else {}
-        if isinstance(update, dict):
-            handle_update(update)
-    except Exception as e:
-        print("Webhook Error:", e)
-    return JSONResponse({"ok": True})
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write("Fashar Bot Webhook is running!".encode("utf-8"))
