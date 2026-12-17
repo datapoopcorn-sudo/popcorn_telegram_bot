@@ -1,0 +1,4 @@
+[project]
+name = "fashar-bot"
+version = "1.0.0"
+requires-python = ">=3.9"
