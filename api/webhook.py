@@ -111,7 +111,6 @@ def tg_post(method: str, payload: dict):
         return None
     return http_json_request("POST", f"{TG_API}/{method}", payload=payload)
 
-
 def send_message(
     chat_id: int,
     text: str,
@@ -119,6 +118,9 @@ def send_message(
     message_id: int = None,
     delete_prev: bool = True,
 ):
+    if not chat_id or not text:
+        return
+
     if len(text) > 4000:
         text = text[:3997] + "..."
 
@@ -127,17 +129,33 @@ def send_message(
         delete_message(chat_id, prev_id)
 
     payload = {
-        "chat_id": chat_id,
+        "chat_id": int(chat_id),
         "text": text,
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
     }
-    if reply_markup:
+    if reply_markup and isinstance(reply_markup, dict) and reply_markup.get("inline_keyboard"):
         payload["reply_markup"] = reply_markup
 
     res = tg_post("sendMessage", payload)
     if res and res.get("ok") and isinstance(res.get("result"), dict):
         new_mid = res["result"].get("message_id")
+        if new_mid:
+            RECENT_MESSAGES[chat_id] = new_mid
+        return
+
+    # محاولة احتياطية بدون parse_mode لو النص فيه رموز تسبب 400 مع HTML
+    fallback_payload = {
+        "chat_id": int(chat_id),
+        "text": text,
+        "disable_web_page_preview": True,
+    }
+    if "reply_markup" in payload:
+        fallback_payload["reply_markup"] = payload["reply_markup"]
+
+    res2 = tg_post("sendMessage", fallback_payload)
+    if res2 and res2.get("ok") and isinstance(res2.get("result"), dict):
+        new_mid = res2["result"].get("message_id")
         if new_mid:
             RECENT_MESSAGES[chat_id] = new_mid
 
@@ -150,30 +168,41 @@ def send_photo(
     message_id: int = None,
     delete_prev: bool = True,
 ):
-    if len(caption) > 1015:
-        caption = caption[:1012] + "..."
+    if not chat_id:
+        return
+
+    safe_caption = caption or ""
+    if len(safe_caption) > 1015:
+        safe_caption = safe_caption[:1012] + "..."
 
     prev_id = message_id or RECENT_MESSAGES.get(chat_id)
     if delete_prev and prev_id:
         delete_message(chat_id, prev_id)
 
-    payload = {
-        "chat_id": chat_id,
-        "photo": photo_url,
-        "caption": caption,
-        "parse_mode": "HTML",
-    }
-    if reply_markup:
-        payload["reply_markup"] = reply_markup
+    valid_photo = bool(photo_url and str(photo_url).strip().startswith(("http://", "https://")))
+    if valid_photo:
+        payload = {
+            "chat_id": int(chat_id),
+            "photo": str(photo_url).strip(),
+            "caption": safe_caption,
+            "parse_mode": "HTML",
+        }
+        if reply_markup and isinstance(reply_markup, dict) and reply_markup.get("inline_keyboard"):
+            payload["reply_markup"] = reply_markup
 
-    res = tg_post("sendPhoto", payload)
-    if res and res.get("ok") and isinstance(res.get("result"), dict):
-        new_mid = res["result"].get("message_id")
-        if new_mid:
-            RECENT_MESSAGES[chat_id] = new_mid
-        return
+        res = tg_post("sendPhoto", payload)
+        if res and res.get("ok") and isinstance(res.get("result"), dict):
+            new_mid = res["result"].get("message_id")
+            if new_mid:
+                RECENT_MESSAGES[chat_id] = new_mid
+            return
 
-    send_message(chat_id, caption, reply_markup=reply_markup, delete_prev=False)
+    send_message(
+        int(chat_id),
+        safe_caption,
+        reply_markup=reply_markup,
+        delete_prev=False,
+    )
 
 
 def answer_callback(callback_id: str, text: str = ""):
@@ -387,7 +416,7 @@ def toggle_subscription(chat_id: int, media_type: str, media_key: str, title_en:
     res = http_json_request(
         "POST",
         f"{SUPABASE_REST}/bot_subscriptions",
-        data={
+        payload={
             "chat_id": int(chat_id),
             "media_type": media_type,
             "media_key": clean_key,
@@ -396,11 +425,13 @@ def toggle_subscription(chat_id: int, media_type: str, media_key: str, title_en:
         },
         extra_headers={**HEADERS_SB, "Prefer": "resolution=ignore-duplicates,return=representation"},
     )
-    if not res:
+    if res is None:
         print(f"[SUBSCRIPTION ERROR] failed to insert for chat_id={chat_id}, key={clean_key}")
         return False
     return True
-    
+
+
+
 def get_user_subscriptions(chat_id: int) -> list:
     rows = sb_get(
         f"/bot_subscriptions?select=id,media_type,media_key,title_en,last_known_state"
@@ -689,7 +720,7 @@ def show_paginated_list(
 
 
 
-    
+
 
 
 def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
