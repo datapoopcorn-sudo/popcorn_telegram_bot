@@ -574,7 +574,7 @@ def main_menu_markup() -> dict:
                 {"text": "🆕 أحدث المسلسلات", "callback_data": "list_series_0"},
             ],
             [
-                [{"text": "🎲 اقتراح عشوائي", "callback_data": "rnd_start"}],
+                {"text": "🎲 اقتراح عشوائي", "callback_data": "rnd_start"},
                 {"text": "🔔 متابعاتي", "callback_data": "my_subs_0"},
             ],
         ]
