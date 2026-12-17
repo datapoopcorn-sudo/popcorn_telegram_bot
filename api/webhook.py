@@ -26,6 +26,7 @@ HEADERS_SB = {
 }
 
 PAGE_SIZE = 6
+MEMORY_MODES = {}
 
 GENRE_CATEGORIES = [
     ("Action", "أكشن"),
@@ -53,17 +54,14 @@ LANGUAGE_OPTIONS = [
     ("French", "الفرنسية"),
 ]
 
-# ذاكرة احتياطية سريعة داخل نفس الـ instance لو جدول الحالة غير متاح
-MEMORY_MODES = {}
-
 
 # ==========================================
-# أدوات الشبكة وتليجرام
+# الشبكة وتليجرام
 # ==========================================
 def http_json_request(method: str, url: str, payload: dict = None, extra_headers: dict = None):
     if not url:
         return None
-    headers = {"User-Agent": "FasharBot/2.0"}
+    headers = {"User-Agent": "FasharBot/3.0"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     if extra_headers:
@@ -82,7 +80,6 @@ def http_json_request(method: str, url: str, payload: dict = None, extra_headers
 
 def tg_post(method: str, payload: dict):
     if not TG_API:
-        print("BOT_TOKEN is missing")
         return None
     return http_json_request("POST", f"{TG_API}/{method}", payload=payload)
 
@@ -139,7 +136,7 @@ def answer_callback(callback_id: str, text: str = ""):
 
 
 # ==========================================
-# أدوات النصوص والبحث الذكي
+# النصوص والأسماء الإنجليزية والتصنيفات
 # ==========================================
 def esc(val) -> str:
     if val is None:
@@ -147,65 +144,58 @@ def esc(val) -> str:
     return html.escape(str(val).strip())
 
 
-def normalize_query(text: str) -> str:
-    s = (text or "").strip().lower()
-    s = re.sub(r"[إأآا]", "ا", s)
-    s = re.sub(r"[ىي]", "ي", s)
-    s = re.sub(r"ة", "ه", s)
-    s = re.sub(r"[^\w\s\u0600-\u06FF-]", " ", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def build_ilike_tokens(query: str) -> list[str]:
-    norm = normalize_query(query)
-    raw = (query or "").strip()
-    tokens = []
-    for candidate in [raw, norm] + norm.split(" "):
-        c = candidate.strip()
-        if len(c) >= 2 and c not in tokens:
-            tokens.append(c)
-    return tokens[:4]
+def has_english(text: str) -> bool:
+    return bool(re.search(r"[A-Za-z]", text or ""))
 
 
 def pick_english_title(row: dict, kind: str = "movie") -> str:
+    """يرجع الاسم الإنجليزي دائماً"""
     if kind == "movie":
-        candidates = [
-            row.get("title_en"),
-            row.get("scraped_title"),
-            row.get("title_ar"),
-        ]
+        candidates = [row.get("title_en"), row.get("scraped_title")]
     else:
-        candidates = [
-            row.get("title_en"),
-            row.get("parsed_title"),
-            row.get("title_ar"),
-        ]
+        candidates = [row.get("title_en"), row.get("parsed_title")]
+
+    for c in candidates:
+        if c and str(c).strip() and has_english(str(c)):
+            return str(c).strip()
+
     for c in candidates:
         if c and str(c).strip():
             return str(c).strip()
+
     return "Untitled"
 
 
-def pick_arabic_story(row: dict) -> str:
-    for c in [row.get("story_ar"), row.get("story"), row.get("story_en")]:
-        if c and str(c).strip():
-            return str(c).strip()
-    return "لا يتوفر وصف حالياً."
+def make_media_key(row: dict, kind: str) -> str:
+    title = re.sub(r"[^a-z0-9]+", "-", pick_english_title(row, kind).lower()).strip("-")
+    yr = str(row.get("year") or row.get("scraped_year") or row.get("release_year") or "").strip()
+    return f"{kind}:{title}:{yr}"[:120]
 
 
-def pick_arabic_category(row: dict) -> str:
-    raw_genres = row.get("genres")
-    raw_cat = row.get("category")
+def pick_basic_or_tmdb(row: dict, basic_keys: list[str], tmdb_keys: list[str], default=""):
+    """يعرض البيانات الأساسية أولاً، ولو مش موجودة يرجع لبيانات TMDB"""
+    for k in basic_keys:
+        val = row.get(k)
+        if val is not None and str(val).strip() != "" and str(val).strip() != "[]":
+            return val
+    for k in tmdb_keys:
+        val = row.get(k)
+        if val is not None and str(val).strip() != "" and str(val).strip() != "[]":
+            return val
+    return default
 
+
+def format_category_ar(raw_val) -> str:
+    if not raw_val:
+        return "غير محدد"
     parts = []
-    if isinstance(raw_genres, list):
-        parts.extend([str(x).strip() for x in raw_genres if str(x).strip()])
-    elif isinstance(raw_genres, str) and raw_genres.strip():
-        parts.extend([x.strip() for x in re.split(r"[,،/|+]+", raw_genres) if x.strip()])
+    if isinstance(raw_val, list):
+        parts = [str(x).strip() for x in raw_val if str(x).strip()]
+    else:
+        parts = [x.strip() for x in re.split(r"[,،/|+]+", str(raw_val)) if x.strip()]
 
-    en_to_ar = {eng.lower(): ar for eng, ar in GENRE_CATEGORIES}
-    en_to_ar.update({
+    mapping = {eng.lower(): ar for eng, ar in GENRE_CATEGORIES}
+    mapping.update({
         "action & adventure": "أكشن ومغامرات",
         "sci-fi & fantasy": "خيال علمي وفانتازيا",
         "science fiction": "خيال علمي",
@@ -217,19 +207,12 @@ def pick_arabic_category(row: dict) -> str:
         "music": "موسيقي",
     })
 
-    translated = []
+    out = []
     for p in parts:
-        ar_name = en_to_ar.get(p.lower())
-        if ar_name and ar_name not in translated:
-            translated.append(ar_name)
-        elif p not in translated:
-            translated.append(p)
-
-    if translated:
-        return "، ".join(translated)
-    if raw_cat and str(raw_cat).strip():
-        return str(raw_cat).strip()
-    return "غير محدد"
+        ar = mapping.get(p.lower(), p)
+        if ar not in out:
+            out.append(ar)
+    return "، ".join(out) if out else "غير محدد"
 
 
 def format_cast(cast_data) -> str:
@@ -256,8 +239,28 @@ def format_cast(cast_data) -> str:
     return "، ".join(names)
 
 
+def normalize_query(text: str) -> str:
+    s = (text or "").strip().lower()
+    s = re.sub(r"[إأآا]", "ا", s)
+    s = re.sub(r"[ىي]", "ي", s)
+    s = re.sub(r"ة", "ه", s)
+    s = re.sub(r"[^\w\s\u0600-\u06FF-]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def build_ilike_tokens(query: str) -> list[str]:
+    norm = normalize_query(query)
+    raw = (query or "").strip()
+    tokens = []
+    for c in [raw, norm] + norm.split(" "):
+        c = c.strip()
+        if len(c) >= 2 and c not in tokens:
+            tokens.append(c)
+    return tokens[:4]
+
+
 # ==========================================
-# دوال قاعدة البيانات (Supabase)
+# Supabase والمستخدمون والمتابعة
 # ==========================================
 def sb_get(path: str) -> list:
     if not SUPABASE_REST or not SUPABASE_API_KEY:
@@ -266,8 +269,23 @@ def sb_get(path: str) -> list:
     return res if isinstance(res, list) else []
 
 
+def register_or_touch_user(chat_id: int, username: str = "", first_name: str = ""):
+    payload = {
+        "chat_id": chat_id,
+        "username": username or None,
+        "first_name": first_name or None,
+        "last_seen": "now()",
+    }
+    http_json_request(
+        "POST",
+        f"{SUPABASE_REST}/bot_users?on_conflict=chat_id",
+        payload=payload,
+        extra_headers={**HEADERS_SB, "Prefer": "resolution=merge-duplicates,return=minimal"},
+    )
+
+
 def get_user_mode(chat_id: int) -> str:
-    rows = sb_get(f"/bot_user_states?select=search_mode&chat_id=eq.{chat_id}&limit=1")
+    rows = sb_get(f"/bot_users?select=search_mode&chat_id=eq.{chat_id}&limit=1")
     if rows and rows[0].get("search_mode"):
         mode = rows[0]["search_mode"]
         MEMORY_MODES[chat_id] = mode
@@ -277,85 +295,129 @@ def get_user_mode(chat_id: int) -> str:
 
 def set_user_mode(chat_id: int, mode: str):
     MEMORY_MODES[chat_id] = mode
-    payload = {"chat_id": chat_id, "search_mode": mode}
     http_json_request(
-        "POST",
-        f"{SUPABASE_REST}/bot_user_states?on_conflict=chat_id",
-        payload=payload,
-        extra_headers={**HEADERS_SB, "Prefer": "resolution=merge-duplicates,return=minimal"},
+        "PATCH",
+        f"{SUPABASE_REST}/bot_users?chat_id=eq.{chat_id}",
+        payload={"search_mode": mode},
+        extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
     )
 
 
+def is_subscribed(chat_id: int, media_type: str, media_key: str) -> bool:
+    ek = quote(media_key)
+    rows = sb_get(
+        f"/bot_subscriptions?select=id&chat_id=eq.{chat_id}"
+        f"&media_type=eq.{media_type}&media_key=eq.{ek}&limit=1"
+    )
+    return bool(rows)
+
+
+def toggle_subscription(chat_id: int, media_type: str, media_key: str, title_en: str, state_tag: str = "") -> bool:
+    """يرجع True لو بقى متابع، وFalse لو ألغى المتابعة"""
+    register_or_touch_user(chat_id)
+    ek = quote(media_key)
+    existing = sb_get(
+        f"/bot_subscriptions?select=id&chat_id=eq.{chat_id}"
+        f"&media_type=eq.{media_type}&media_key=eq.{ek}&limit=1"
+    )
+    if existing:
+        http_json_request(
+            "DELETE",
+            f"{SUPABASE_REST}/bot_subscriptions?chat_id=eq.{chat_id}"
+            f"&media_type=eq.{media_type}&media_key=eq.{ek}",
+            extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+        )
+        return False
+
+    http_json_request(
+        "POST",
+        f"{SUPABASE_REST}/bot_subscriptions",
+        payload={
+            "chat_id": chat_id,
+            "media_type": media_type,
+            "media_key": media_key,
+            "title_en": title_en,
+            "last_known_state": state_tag,
+        },
+        extra_headers={**HEADERS_SB, "Prefer": "resolution=ignore-duplicates,return=minimal"},
+    )
+    return True
+
+
+def get_user_subscriptions(chat_id: int) -> list:
+    return sb_get(
+        f"/bot_subscriptions?select=id,media_type,media_key,title_en,last_known_state"
+        f"&chat_id=eq.{chat_id}&order=id.desc&limit=30"
+    )
+
+
+# ==========================================
+# الاستعلامات والبحث
+# ==========================================
 def search_movies_smart(query: str, limit: int = 24) -> list:
     tokens = build_ilike_tokens(query)
-    if not tokens:
-        return []
-    seen_ids = set()
-    results = []
+    seen = set()
+    out = []
     for tok in tokens:
         q = quote(f"*{tok}*")
         rows = sb_get(
-            f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,tmdb_rating,rate"
+            f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating"
             f"&or=(title_en.ilike.{q},scraped_title.ilike.{q},title_ar.ilike.{q})"
             f"&order=id.desc&limit={limit}"
         )
         for r in rows:
-            if r["id"] not in seen_ids:
-                seen_ids.add(r["id"])
-                results.append(r)
-                if len(results) >= limit:
-                    return results
-    return results
+            if r["id"] not in seen:
+                seen.add(r["id"])
+                out.append(r)
+                if len(out) >= limit:
+                    return out
+    return out
 
 
 def search_series_smart(query: str, limit: int = 24) -> list:
     tokens = build_ilike_tokens(query)
-    if not tokens:
-        return []
-    seen_ids = set()
-    results = []
+    seen = set()
+    out = []
     for tok in tokens:
         q = quote(f"*{tok}*")
         rows = sb_get(
-            f"/series?select=id,parsed_title,title_ar,title_en,release_year,tmdb_rating,rate"
+            f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating"
             f"&or=(title_en.ilike.{q},parsed_title.ilike.{q},title_ar.ilike.{q})"
             f"&order=id.desc&limit={limit}"
         )
         for r in rows:
-            if r["id"] not in seen_ids:
-                seen_ids.add(r["id"])
-                results.append(r)
-                if len(results) >= limit:
-                    return results
-    return results
+            if r["id"] not in seen:
+                seen.add(r["id"])
+                out.append(r)
+                if len(out) >= limit:
+                    return out
+    return out
 
 
 def fetch_by_genre(genre_en: str, offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
     q = quote(f"*{genre_en}*")
-    movies = sb_get(
-        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,tmdb_rating,rate"
+    rows = sb_get(
+        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating"
         f"&or=(genres.ilike.{q},category.ilike.{q})"
         f"&order=id.desc&offset={offset}&limit={limit + 1}"
     )
-    items = [{"kind": "movie", "row": m} for m in movies]
-    has_more = len(items) > limit
-    return items[:limit], has_more
+    items = [{"kind": "movie", "row": r} for r in rows]
+    return items[:limit], len(items) > limit
 
 
 def fetch_by_language(lang_name: str, offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
     q = quote(f"*{lang_name}*")
-    movies = sb_get(
-        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,tmdb_rating,rate"
+    rows = sb_get(
+        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating"
         f"&language.ilike.{q}&order=id.desc&offset={offset}&limit={limit + 1}"
     )
-    items = [{"kind": "movie", "row": m} for m in movies]
-    has_more = len(items) > limit
-    return items[:limit], has_more
+    items = [{"kind": "movie", "row": r} for r in rows]
+    return items[:limit], len(items) > limit
 
 
 def fetch_latest_movies(offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
     rows = sb_get(
-        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,tmdb_rating,rate"
+        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating"
         f"&order=id.desc&offset={offset}&limit={limit + 1}"
     )
     items = [{"kind": "movie", "row": r} for r in rows]
@@ -364,7 +426,7 @@ def fetch_latest_movies(offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, 
 
 def fetch_latest_series(offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
     rows = sb_get(
-        f"/series?select=id,parsed_title,title_ar,title_en,release_year,tmdb_rating,rate"
+        f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating"
         f"&order=id.desc&offset={offset}&limit={limit + 1}"
     )
     items = [{"kind": "series", "row": r} for r in rows]
@@ -372,7 +434,7 @@ def fetch_latest_series(offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, 
 
 
 # ==========================================
-# بناء القوائم والـ Pagination
+# القوائم والـ Pagination
 # ==========================================
 def main_menu_markup() -> dict:
     return {
@@ -389,6 +451,9 @@ def main_menu_markup() -> dict:
                 {"text": "🆕 أحدث الأفلام", "callback_data": "list_movies_0"},
                 {"text": "🆕 أحدث المسلسلات", "callback_data": "list_series_0"},
             ],
+            [
+                {"text": "🔔 متابعاتي", "callback_data": "my_subs_0"},
+            ],
         ]
     }
 
@@ -396,20 +461,19 @@ def main_menu_markup() -> dict:
 def show_main_menu(chat_id: int, message_id: int = None):
     set_user_mode(chat_id, "all")
     text = (
-        "🍿 <b>مرحباً بك في بوت فشار</b>\n\n"
-        "اختر من القائمة بالأسفل للتصفح أو البحث، أو اكتب اسم الفيلم أو المسلسل مباشرة.\n"
-        "• بيانات الأعمال معروضة بالإنجليزية ما عدا الوصف والتصنيف."
+        "🍿 <b>أهلاً بك في بوت فشار</b>\n\n"
+        "اختر من الأزرار للتصفح أو البحث، أو اكتب اسم الفيلم أو المسلسل مباشرة.\n"
+        "• العناوين بالإنجليزية، والواجهة والوصف والتصنيف بالعربية."
     )
     send_message(chat_id, text, reply_markup=main_menu_markup(), message_id=message_id)
 
 
 def show_categories_menu(chat_id: int, page: int = 0, message_id: int = None):
-    per_page = 6
-    start = page * per_page
-    chunk = GENRE_CATEGORIES[start : start + per_page]
+    start = page * PAGE_SIZE
+    chunk = GENRE_CATEGORIES[start : start + PAGE_SIZE]
     if not chunk and page > 0:
         page = 0
-        chunk = GENRE_CATEGORIES[0:per_page]
+        chunk = GENRE_CATEGORIES[0:PAGE_SIZE]
 
     buttons = []
     for i in range(0, len(chunk), 2):
@@ -421,7 +485,7 @@ def show_categories_menu(chat_id: int, page: int = 0, message_id: int = None):
     nav = []
     if page > 0:
         nav.append({"text": "⬅️ السابق", "callback_data": f"cat_menu_{page - 1}"})
-    if start + per_page < len(GENRE_CATEGORIES):
+    if start + PAGE_SIZE < len(GENRE_CATEGORIES):
         nav.append({"text": "التالي ➡️", "callback_data": f"cat_menu_{page + 1}"})
     if nav:
         buttons.append(nav)
@@ -436,12 +500,11 @@ def show_categories_menu(chat_id: int, page: int = 0, message_id: int = None):
 
 
 def show_languages_menu(chat_id: int, page: int = 0, message_id: int = None):
-    per_page = 6
-    start = page * per_page
-    chunk = LANGUAGE_OPTIONS[start : start + per_page]
+    start = page * PAGE_SIZE
+    chunk = LANGUAGE_OPTIONS[start : start + PAGE_SIZE]
     if not chunk and page > 0:
         page = 0
-        chunk = LANGUAGE_OPTIONS[0:per_page]
+        chunk = LANGUAGE_OPTIONS[0:PAGE_SIZE]
 
     buttons = []
     for i in range(0, len(chunk), 2):
@@ -453,7 +516,7 @@ def show_languages_menu(chat_id: int, page: int = 0, message_id: int = None):
     nav = []
     if page > 0:
         nav.append({"text": "⬅️ السابق", "callback_data": f"lang_menu_{page - 1}"})
-    if start + per_page < len(LANGUAGE_OPTIONS):
+    if start + PAGE_SIZE < len(LANGUAGE_OPTIONS):
         nav.append({"text": "التالي ➡️", "callback_data": f"lang_menu_{page + 1}"})
     if nav:
         buttons.append(nav)
@@ -467,23 +530,17 @@ def show_languages_menu(chat_id: int, page: int = 0, message_id: int = None):
     )
 
 
-def build_paginated_results_markup(
-    items: list,
-    page: int,
-    has_more: bool,
-    prev_cb: str,
-    next_cb: str,
-    back_cb: str,
-) -> dict:
+def build_paginated_markup(items: list, page: int, has_more: bool, prev_cb: str, next_cb: str, back_cb: str) -> dict:
     buttons = []
     for entry in items:
         kind = entry["kind"]
         row = entry["row"]
         title = pick_english_title(row, kind=kind)
-        year = row.get("year") or row.get("scraped_year") or row.get("release_year") or ""
-        rating = row.get("tmdb_rating") or row.get("rate") or ""
+        year = pick_basic_or_tmdb(row, ["year", "scraped_year", "release_year"], ["release_date"], "")
+        yr_str = str(year)[:4] if year else ""
+        rating = pick_basic_or_tmdb(row, ["rate"], ["tmdb_rating"], "")
         icon = "🎬" if kind == "movie" else "📺"
-        meta = f" ({year})" if year else ""
+        meta = f" ({yr_str})" if yr_str else ""
         if rating:
             meta += f" ⭐{rating}"
         cb = f"movie_{row['id']}_{quote(back_cb)}" if kind == "movie" else f"series_{row['id']}_{quote(back_cb)}"
@@ -517,13 +574,13 @@ def show_paginated_list(
     if not items and page == 0:
         send_message(
             chat_id,
-            f"😕 لا توجد نتائج متاحة حالياً في <b>{esc(header_title)}</b>.",
+            f"😕 لا توجد نتائج متاحة في <b>{esc(header_title)}</b>.",
             reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع", "callback_data": back_cb}]]},
             message_id=message_id,
         )
         return
 
-    markup = build_paginated_results_markup(
+    markup = build_paginated_markup(
         items=items,
         page=page,
         has_more=has_more,
@@ -539,8 +596,52 @@ def show_paginated_list(
     )
 
 
+def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
+    subs = get_user_subscriptions(chat_id)
+    if not subs:
+        send_message(
+            chat_id,
+            "🔔 <b>قائمة متابعاتي فارغة</b>\n\nافتح أي فيلم أو مسلسل واضغط على زر <b>متابعة</b> ليصلك إشعار تلقائي عند نزول جديد.",
+            reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}]]},
+            message_id=message_id,
+        )
+        return
+
+    start = page * PAGE_SIZE
+    chunk = subs[start : start + PAGE_SIZE]
+    has_more = (start + PAGE_SIZE) < len(subs)
+    if not chunk and page > 0:
+        page = 0
+        chunk = subs[0:PAGE_SIZE]
+        has_more = PAGE_SIZE < len(subs)
+
+    buttons = []
+    for s in chunk:
+        icon = "📺" if s["media_type"] == "series" else "🎬"
+        label = f"{icon} {s['title_en']} (إلغاء المتابعة)"
+        if len(label) > 62:
+            label = label[:59] + "..."
+        buttons.append([{"text": label, "callback_data": f"unsub_{s['id']}_{page}"}])
+
+    nav = []
+    if page > 0:
+        nav.append({"text": "⬅️ السابق", "callback_data": f"my_subs_{page - 1}"})
+    if has_more:
+        nav.append({"text": "التالي ➡️", "callback_data": f"my_subs_{page + 1}"})
+    if nav:
+        buttons.append(nav)
+
+    buttons.append([{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}])
+    send_message(
+        chat_id,
+        f"🔔 <b>الأعمال التي تتابعها</b> — صفحة <b>{page + 1}</b>:",
+        reply_markup={"inline_keyboard": buttons},
+        message_id=message_id,
+    )
+
+
 # ==========================================
-# عرض كامل بيانات الفيلم والمسلسل
+# عرض الكروت (الأساسي أولاً ثم TMDB، بدون ID)
 # ==========================================
 def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home"):
     rows = sb_get(f"/movies?id=eq.{movie_id}&limit=1")
@@ -554,42 +655,35 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home"):
 
     m = rows[0]
     title_en = pick_english_title(m, kind="movie")
-    category_ar = pick_arabic_category(m)
-    story_ar = pick_arabic_story(m)
+    media_key = make_media_key(m, "movie")
+    subscribed = is_subscribed(chat_id, "movie", media_key)
+
+    year = pick_basic_or_tmdb(m, ["year", "scraped_year"], ["release_date"], "")
+    yr_display = str(year)[:4] if year else ""
+    rating = pick_basic_or_tmdb(m, ["rate"], ["tmdb_rating"], "")
+    votes = m.get("votes")
+    runtime = pick_basic_or_tmdb(m, ["duration"], ["runtime"], "")
+    category_raw = pick_basic_or_tmdb(m, ["category"], ["genres"], "")
+    category_ar = format_category_ar(category_raw)
+    story_ar = pick_basic_or_tmdb(m, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً.")
     cast_str = format_cast(m.get("cast_members"))
 
     lines = [f"🎬 <b>{esc(title_en)}</b>"]
-
-    year = m.get("year") or m.get("scraped_year")
-    release_date = m.get("release_date")
-    if year or release_date:
-        lines.append(f"📅 Release: <b>{esc(year or '')}</b>" + (f" ({esc(release_date)})" if release_date else ""))
-
-    rating = m.get("tmdb_rating") or m.get("rate")
-    votes = m.get("votes")
+    if yr_display:
+        lines.append(f"📅 السنة: <b>{esc(yr_display)}</b>")
     if rating:
-        vote_txt = f" ({esc(votes)} votes)" if votes else ""
-        lines.append(f"⭐ Rating: <b>{esc(rating)}</b>{vote_txt}")
-
-    runtime = m.get("runtime") or m.get("duration")
+        vote_txt = f" ({esc(votes)} تقييم)" if votes else ""
+        lines.append(f"⭐ التقييم: <b>{esc(rating)}</b>{vote_txt}")
     if runtime:
-        unit = " min" if str(runtime).isdigit() else ""
-        lines.append(f"⏱ Runtime: <b>{esc(runtime)}{unit}</b>")
-
+        unit = " دقيقة" if str(runtime).isdigit() else ""
+        lines.append(f"⏱ المدة: <b>{esc(runtime)}{unit}</b>")
     if m.get("quality"):
-        lines.append(f"🎞 Quality: <b>{esc(m['quality'])}</b>")
+        lines.append(f"🎞 الجودة: <b>{esc(m['quality'])}</b>")
     if m.get("language"):
-        lines.append(f"🌐 Language: <b>{esc(m['language'])}</b>")
-    if m.get("tmdb_id"):
-        lines.append(f"🆔 TMDB ID: <code>{esc(m['tmdb_id'])}</code>")
-    if m.get("imdb_id"):
-        lines.append(f"🎟 IMDb: <code>{esc(m['imdb_id'])}</code>")
-    if m.get("tagline_en"):
-        lines.append(f"💬 Tagline: <i>{esc(m['tagline_en'])}</i>")
-
-    lines.append(f"🏷 <b>التصنيف:</b> {esc(category_ar)}")
+        lines.append(f"🌐 اللغة: <b>{esc(m['language'])}</b>")
+    lines.append(f"🏷 التصنيف: <b>{esc(category_ar)}</b>")
     if cast_str:
-        lines.append(f"🎭 Cast: {esc(cast_str)}")
+        lines.append(f"🎭 طاقم العمل: {esc(cast_str)}")
     lines.append(f"\n📝 <b>الوصف:</b>\n{esc(story_ar)}")
 
     caption = "\n".join(lines)
@@ -605,20 +699,18 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home"):
     if dl_row:
         buttons.append(dl_row)
 
-    extra_urls = []
+    sub_label = "🔕 إلغاء متابعة الفيلم" if subscribed else "🔔 متابعة الفيلم"
+    action_row = [{"text": sub_label, "callback_data": f"sub_movie_{movie_id}"}]
     if m.get("trailer_url") and str(m["trailer_url"]).startswith("http"):
-        extra_urls.append({"text": "▶️ Trailer", "url": m["trailer_url"]})
-    if m.get("source_url") and str(m["source_url"]).startswith("http"):
-        extra_urls.append({"text": "🔗 Source", "url": m["source_url"]})
-    if extra_urls:
-        buttons.append(extra_urls)
+        action_row.append({"text": "▶️ الإعلان", "url": m["trailer_url"]})
+    buttons.append(action_row)
 
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
     ])
 
-    poster = m.get("mdb_cover_url") or m.get("backdrop_url") or m.get("cover_url")
+    poster = pick_basic_or_tmdb(m, ["cover_url"], ["mdb_cover_url", "backdrop_url"], "")
     if poster and str(poster).startswith("http"):
         send_photo(chat_id, poster, caption, reply_markup={"inline_keyboard": buttons})
     else:
@@ -638,53 +730,45 @@ def send_series_card(chat_id: int, series_id: int, back_cb: str = "home", messag
 
     s = rows[0]
     title_en = pick_english_title(s, kind="series")
-    category_ar = pick_arabic_category(s)
-    story_ar = pick_arabic_story(s)
+    media_key = make_media_key(s, "series")
+    subscribed = is_subscribed(chat_id, "series", media_key)
+
+    year = pick_basic_or_tmdb(s, ["release_year"], ["release_date"], "")
+    yr_display = str(year)[:4] if year else ""
+    rating = pick_basic_or_tmdb(s, ["rate"], ["tmdb_rating"], "")
+    votes = s.get("votes")
+    runtime = pick_basic_or_tmdb(s, [], ["episode_run_time"], "")
+    category_raw = pick_basic_or_tmdb(s, ["category"], ["genres"], "")
+    category_ar = format_category_ar(category_raw)
+    story_ar = pick_basic_or_tmdb(s, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً.")
     cast_str = format_cast(s.get("cast_members"))
 
     lines = [f"📺 <b>{esc(title_en)}</b>"]
-
-    year = s.get("release_year")
-    release_date = s.get("release_date")
-    last_air = s.get("last_air_date")
-    if year or release_date:
-        lines.append(f"📅 Release: <b>{esc(year or '')}</b>" + (f" ({esc(release_date)})" if release_date else ""))
-    if last_air:
-        lines.append(f"📡 Last Air Date: <b>{esc(last_air)}</b>")
-
-    rating = s.get("tmdb_rating") or s.get("rate")
-    votes = s.get("votes")
+    if yr_display:
+        lines.append(f"📅 السنة: <b>{esc(yr_display)}</b>")
     if rating:
-        vote_txt = f" ({esc(votes)} votes)" if votes else ""
-        lines.append(f"⭐ Rating: <b>{esc(rating)}</b>{vote_txt}")
-
+        vote_txt = f" ({esc(votes)} تقييم)" if votes else ""
+        lines.append(f"⭐ التقييم: <b>{esc(rating)}</b>{vote_txt}")
     if s.get("status"):
-        lines.append(f"📌 Status: <b>{esc(s['status'])}</b>")
+        lines.append(f"📌 الحالة: <b>{esc(s['status'])}</b>")
     if s.get("number_of_seasons") or s.get("number_of_episodes"):
         lines.append(
-            f"📚 Seasons: <b>{esc(s.get('number_of_seasons') or '-')}</b> | "
-            f"Episodes: <b>{esc(s.get('number_of_episodes') or '-')}</b>"
+            f"📚 المواسم: <b>{esc(s.get('number_of_seasons') or '-')}</b> | "
+            f"الحلقات: <b>{esc(s.get('number_of_episodes') or '-')}</b>"
         )
-    if s.get("episode_run_time"):
-        lines.append(f"⏱ Runtime: <b>{esc(s['episode_run_time'])}</b>")
+    if runtime:
+        lines.append(f"⏱ مدة الحلقة: <b>{esc(runtime)}</b>")
     if s.get("quality"):
-        lines.append(f"🎞 Quality: <b>{esc(s['quality'])}</b>")
+        lines.append(f"🎞 الجودة: <b>{esc(s['quality'])}</b>")
     if s.get("language"):
-        lines.append(f"🌐 Language: <b>{esc(s['language'])}</b>")
+        lines.append(f"🌐 اللغة: <b>{esc(s['language'])}</b>")
     if s.get("country"):
-        lines.append(f"🌍 Country: <b>{esc(s['country'])}</b>")
+        lines.append(f"🌍 الدولة: <b>{esc(s['country'])}</b>")
     if s.get("networks"):
-        lines.append(f"📡 Networks: <b>{esc(s['networks'])}</b>")
-    if s.get("tmdb_id"):
-        lines.append(f"🆔 TMDB ID: <code>{esc(s['tmdb_id'])}</code>")
-    if s.get("imdb_id"):
-        lines.append(f"🎟 IMDb: <code>{esc(s['imdb_id'])}</code>")
-    if s.get("tagline_en"):
-        lines.append(f"💬 Tagline: <i>{esc(s['tagline_en'])}</i>")
-
-    lines.append(f"🏷 <b>التصنيف:</b> {esc(category_ar)}")
+        lines.append(f"📡 الشبكة: <b>{esc(s['networks'])}</b>")
+    lines.append(f"🏷 التصنيف: <b>{esc(category_ar)}</b>")
     if cast_str:
-        lines.append(f"🎭 Cast: {esc(cast_str)}")
+        lines.append(f"🎭 طاقم العمل: {esc(cast_str)}")
     lines.append(f"\n📝 <b>الوصف:</b>\n{esc(story_ar)}")
 
     caption = "\n".join(lines)
@@ -695,27 +779,25 @@ def send_series_card(chat_id: int, series_id: int, back_cb: str = "home", messag
     buttons = []
     row = []
     for sn in seasons:
-        row.append({"text": f"📂 Season {sn}", "callback_data": f"season_{series_id}_{sn}_0"})
+        row.append({"text": f"📂 الموسم {sn}", "callback_data": f"season_{series_id}_{sn}_0"})
         if len(row) == 3:
             buttons.append(row)
             row = []
     if row:
         buttons.append(row)
 
-    extra_urls = []
+    sub_label = "🔕 إلغاء متابعة المسلسل" if subscribed else "🔔 متابعة المسلسل"
+    action_row = [{"text": sub_label, "callback_data": f"sub_series_{series_id}"}]
     if s.get("trailer_url") and str(s["trailer_url"]).startswith("http"):
-        extra_urls.append({"text": "▶️ Trailer", "url": s["trailer_url"]})
-    if s.get("source_url") and str(s["source_url"]).startswith("http"):
-        extra_urls.append({"text": "🔗 Source", "url": s["source_url"]})
-    if extra_urls:
-        buttons.append(extra_urls)
+        action_row.append({"text": "▶️ الإعلان", "url": s["trailer_url"]})
+    buttons.append(action_row)
 
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
     ])
 
-    poster = s.get("mdb_cover_url") or s.get("backdrop_url") or s.get("cover_url")
+    poster = pick_basic_or_tmdb(s, ["cover_url"], ["mdb_cover_url", "backdrop_url"], "")
     if poster and str(poster).startswith("http") and message_id is None:
         send_photo(chat_id, poster, caption, reply_markup={"inline_keyboard": buttons})
     else:
@@ -745,8 +827,8 @@ def send_season_episodes(chat_id: int, series_id: int, season_num: int, page: in
     for ep in page_eps:
         ep_num = ep["episode_number"]
         ep_title = (ep.get("name") or "").strip()
-        last_tag = " [Final]" if ep.get("is_last_episode") else ""
-        label = f"EP {ep_num}" + (f" - {ep_title}" if ep_title else "") + last_tag
+        last_tag = " [الأخيرة]" if ep.get("is_last_episode") else ""
+        label = f"الحلقة {ep_num}" + (f" - {ep_title}" if ep_title else "") + last_tag
         if len(label) > 62:
             label = label[:59] + "..."
         buttons.append([{"text": label, "callback_data": f"ep_{ep['id']}_{season_num}_{page}"}])
@@ -766,7 +848,7 @@ def send_season_episodes(chat_id: int, series_id: int, season_num: int, page: in
 
     send_message(
         chat_id,
-        f"🎬 <b>Season {season_num} Episodes</b> (Page {page + 1}):",
+        f"🎬 <b>حلقات الموسم {season_num}</b> — صفحة <b>{page + 1}</b>:",
         reply_markup={"inline_keyboard": buttons},
         message_id=message_id,
     )
@@ -779,15 +861,15 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
         return
 
     ep = rows[0]
-    lines = [f"📺 <b>Season {ep['season_number']} — Episode {ep['episode_number']}</b>"]
+    lines = [f"📺 <b>الموسم {ep['season_number']} — الحلقة {ep['episode_number']}</b>"]
     if ep.get("name"):
-        lines.append(f"📌 Title: <b>{esc(ep['name'])}</b>")
+        lines.append(f"📌 الاسم: <b>{esc(ep['name'])}</b>")
     if ep.get("air_date"):
-        lines.append(f"📅 Air Date: <b>{esc(ep['air_date'])}</b>")
+        lines.append(f"📅 تاريخ العرض: <b>{esc(ep['air_date'])}</b>")
     if ep.get("runtime"):
-        lines.append(f"⏱ Runtime: <b>{esc(ep['runtime'])} min</b>")
+        lines.append(f"⏱ المدة: <b>{esc(ep['runtime'])} دقيقة</b>")
     if ep.get("is_last_episode"):
-        lines.append("🏁 Status: <b>Season Finale</b>")
+        lines.append("🏁 الحالة: <b>الحلقة الأخيرة</b>")
     if ep.get("overview"):
         lines.append(f"\n📝 <b>الوصف:</b>\n{esc(ep['overview'])}")
 
@@ -812,7 +894,7 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
 
 
 # ==========================================
-# معالجة البحث والتحديثات
+# البحث والتحديثات
 # ==========================================
 def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_id: int = None):
     combined = []
@@ -835,7 +917,6 @@ def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_
     start = page * PAGE_SIZE
     page_items = combined[start : start + PAGE_SIZE]
     has_more = (start + PAGE_SIZE) < len(combined)
-
     if not page_items and page > 0:
         page = 0
         page_items = combined[0:PAGE_SIZE]
@@ -844,7 +925,7 @@ def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_
     encoded_q = quote(query[:40])
     mode_label = {"movie": "أفلام", "series": "مسلسلات", "all": "الكل"}.get(mode, "الكل")
 
-    markup = build_paginated_results_markup(
+    markup = build_paginated_markup(
         items=page_items,
         page=page,
         has_more=has_more,
@@ -864,8 +945,14 @@ def handle_update(update: dict):
     if "message" in update:
         msg = update["message"]
         chat_id = msg["chat"]["id"]
-        text = (msg.get("text") or "").strip()
+        from_user = msg.get("from") or {}
+        register_or_touch_user(
+            chat_id=chat_id,
+            username=from_user.get("username") or "",
+            first_name=from_user.get("first_name") or "",
+        )
 
+        text = (msg.get("text") or "").strip()
         if text.startswith("/start") or text.startswith("/menu"):
             show_main_menu(chat_id)
             return
@@ -884,54 +971,102 @@ def handle_update(update: dict):
     elif "callback_query" in update:
         cb = update["callback_query"]
         cb_id = cb["id"]
+        from_user = cb.get("from") or {}
         msg_obj = cb.get("message") or {}
         chat_id = (msg_obj.get("chat") or {}).get("id")
         message_id = msg_obj.get("message_id")
         data = cb.get("data", "")
 
-        answer_callback(cb_id)
+        if chat_id:
+            register_or_touch_user(
+                chat_id=chat_id,
+                username=from_user.get("username") or "",
+                first_name=from_user.get("first_name") or "",
+            )
+
         if not chat_id:
+            answer_callback(cb_id)
             return
 
         if data == "home":
+            answer_callback(cb_id)
             show_main_menu(chat_id, message_id=message_id)
 
         elif data == "mode_movie":
+            answer_callback(cb_id)
             set_user_mode(chat_id, "movie")
             send_message(
                 chat_id,
-                "🎬 <b>وضع البحث عن فيلم مفعّل</b>\nاكتب اسم الفيلم الآن (بالإنجليزية أو العربية):",
+                "🎬 <b>وضع البحث عن فيلم مفعّل</b>\nاكتب اسم الفيلم الآن:",
                 reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}]]},
                 message_id=message_id,
             )
 
         elif data == "mode_series":
+            answer_callback(cb_id)
             set_user_mode(chat_id, "series")
             send_message(
                 chat_id,
-                "📺 <b>وضع البحث عن مسلسل مفعّل</b>\nاكتب اسم المسلسل الآن (بالإنجليزية أو العربية):",
+                "📺 <b>وضع البحث عن مسلسل مفعّل</b>\nاكتب اسم المسلسل الآن:",
                 reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}]]},
                 message_id=message_id,
             )
 
+        elif data.startswith("my_subs_"):
+            answer_callback(cb_id)
+            show_my_subscriptions(chat_id, page=int(data.split("_")[2]), message_id=message_id)
+
+        elif data.startswith("unsub_"):
+            _, sub_id, pg = data.split("_")
+            http_json_request(
+                "DELETE",
+                f"{SUPABASE_REST}/bot_subscriptions?id=eq.{int(sub_id)}&chat_id=eq.{chat_id}",
+                extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+            )
+            answer_callback(cb_id, "تم إلغاء المتابعة")
+            show_my_subscriptions(chat_id, page=int(pg), message_id=message_id)
+
+        elif data.startswith("sub_movie_"):
+            mid = int(data.split("_")[2])
+            rows = sb_get(f"/movies?id=eq.{mid}&limit=1")
+            if rows:
+                title_en = pick_english_title(rows[0], "movie")
+                mkey = make_media_key(rows[0], "movie")
+                now_sub = toggle_subscription(chat_id, "movie", mkey, title_en, "available")
+                answer_callback(cb_id, "تمت متابعة الفيلم 🔔" if now_sub else "تم إلغاء المتابعة 🔕")
+            else:
+                answer_callback(cb_id, "غير متاح")
+
+        elif data.startswith("sub_series_"):
+            sid = int(data.split("_")[2])
+            rows = sb_get(f"/series?id=eq.{sid}&limit=1")
+            if rows:
+                title_en = pick_english_title(rows[0], "series")
+                mkey = make_media_key(rows[0], "series")
+                eps = sb_get(f"/episodes?select=season_number,episode_number&series_id=eq.{sid}&order=season_number.desc,episode_number.desc&limit=1")
+                latest_tag = f"S{eps[0]['season_number']}E{eps[0]['episode_number']}" if eps else ""
+                now_sub = toggle_subscription(chat_id, "series", mkey, title_en, latest_tag)
+                answer_callback(cb_id, "تمت متابعة المسلسل 🔔" if now_sub else "تم إلغاء المتابعة 🔕")
+            else:
+                answer_callback(cb_id, "غير متاح")
+
         elif data.startswith("cat_menu_"):
-            pg = int(data.split("_")[2])
-            show_categories_menu(chat_id, page=pg, message_id=message_id)
+            answer_callback(cb_id)
+            show_categories_menu(chat_id, page=int(data.split("_")[2]), message_id=message_id)
 
         elif data.startswith("lang_menu_"):
-            pg = int(data.split("_")[2])
-            show_languages_menu(chat_id, page=pg, message_id=message_id)
+            answer_callback(cb_id)
+            show_languages_menu(chat_id, page=int(data.split("_")[2]), message_id=message_id)
 
         elif data.startswith("cat_go_"):
-            parts = data.split("_")
-            genre_en = parts[2]
-            pg = int(parts[3])
-            items, has_more = fetch_by_genre(genre_en, offset=pg * PAGE_SIZE, limit=PAGE_SIZE)
+            answer_callback(cb_id)
+            _, _, genre_en, pg = data.split("_")
+            items, has_more = fetch_by_genre(genre_en, offset=int(pg) * PAGE_SIZE, limit=PAGE_SIZE)
             show_paginated_list(
                 chat_id=chat_id,
                 header_title=f"قسم {genre_en}",
                 items=items,
-                page=pg,
+                page=int(pg),
                 has_more=has_more,
                 base_prefix=f"cat_go_{genre_en}",
                 back_cb="cat_menu_0",
@@ -939,15 +1074,14 @@ def handle_update(update: dict):
             )
 
         elif data.startswith("lang_go_"):
-            parts = data.split("_")
-            lang_name = parts[2]
-            pg = int(parts[3])
-            items, has_more = fetch_by_language(lang_name, offset=pg * PAGE_SIZE, limit=PAGE_SIZE)
+            answer_callback(cb_id)
+            _, _, lang_name, pg = data.split("_")
+            items, has_more = fetch_by_language(lang_name, offset=int(pg) * PAGE_SIZE, limit=PAGE_SIZE)
             show_paginated_list(
                 chat_id=chat_id,
                 header_title=f"لغة {lang_name}",
                 items=items,
-                page=pg,
+                page=int(pg),
                 has_more=has_more,
                 base_prefix=f"lang_go_{lang_name}",
                 back_cb="lang_menu_0",
@@ -955,6 +1089,7 @@ def handle_update(update: dict):
             )
 
         elif data.startswith("list_movies_"):
+            answer_callback(cb_id)
             pg = int(data.split("_")[2])
             items, has_more = fetch_latest_movies(offset=pg * PAGE_SIZE, limit=PAGE_SIZE)
             show_paginated_list(
@@ -969,6 +1104,7 @@ def handle_update(update: dict):
             )
 
         elif data.startswith("list_series_"):
+            answer_callback(cb_id)
             pg = int(data.split("_")[2])
             items, has_more = fetch_latest_series(offset=pg * PAGE_SIZE, limit=PAGE_SIZE)
             show_paginated_list(
@@ -983,6 +1119,7 @@ def handle_update(update: dict):
             )
 
         elif data.startswith("srch_"):
+            answer_callback(cb_id)
             parts = data.split("_", 3)
             mode = parts[1]
             pg = int(parts[2])
@@ -990,22 +1127,26 @@ def handle_update(update: dict):
             run_search_view(chat_id, query, mode=mode, page=pg, message_id=message_id)
 
         elif data.startswith("movie_"):
+            answer_callback(cb_id)
             parts = data.split("_", 2)
             mid = int(parts[1])
             back_cb = parts[2] if len(parts) > 2 and parts[2] else "home"
             send_movie_card(chat_id, mid, back_cb=back_cb)
 
         elif data.startswith("series_"):
+            answer_callback(cb_id)
             parts = data.split("_", 2)
             sid = int(parts[1])
             back_cb = parts[2] if len(parts) > 2 and parts[2] else "home"
             send_series_card(chat_id, sid, back_cb=back_cb)
 
         elif data.startswith("season_"):
+            answer_callback(cb_id)
             _, sid, sn, pg = data.split("_")
             send_season_episodes(chat_id, int(sid), int(sn), page=int(pg), message_id=message_id)
 
         elif data.startswith("ep_"):
+            answer_callback(cb_id)
             _, epid, sn, pg = data.split("_")
             send_episode_links(chat_id, int(epid), season_num=int(sn), ep_page=int(pg))
 
