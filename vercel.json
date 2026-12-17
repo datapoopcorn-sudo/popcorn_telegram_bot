@@ -1,7 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/", "destination": "/api/webhook" },
-    { "source": "/watch", "destination": "/watch.html" }
+    { "source": "/admin", "destination": "/admin.html" },
+    { "source": "/watch", "destination": "/watch.html" },
+    { "source": "/", "destination": "/api/webhook" }
   ]
 }
