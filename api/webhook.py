@@ -503,37 +503,55 @@ def resolve_media_language(row: dict) -> str:
     )
     return str(lang).strip()
 
+LANGUAGE_ALIASES = {
+    "english": ["english", "انجليزي", "انجليزية", "الانجليزية", "الأنجليزية", "الإنجليزية"],
+    "arabic": ["arabic", "عربي", "عربية", "العربية"],
+    "hindi": ["hindi", "هندي", "هندية", "الهندية"],
+    "turkish": ["turkish", "تركي", "تركية", "التركية"],
+    "korean": ["korean", "كوري", "كورية", "الكورية"],
+    "japanese": ["japanese", "ياباني", "يابانية", "اليابانية", "انمي", "أنمي"],
+    "spanish": ["spanish", "اسباني", "إسباني", "اسبانية", "الإسبانية"],
+    "french": ["french", "فرنسي", "فرنسية", "الفرنسية"],
+}
+
 
 def fetch_by_language(lang_name: str, offset: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
-    q = quote(f"*{lang_name}*")
-    # نبحث أولاً في language (الأساسي) مع سحب original_language كاحتياطي
-    movies = sb_get(
-        f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating,language,original_language"
-        f"&or=(language.ilike.{q},and(language.is.null,original_language.ilike.{q}))"
-        f"&order=id.desc&offset={offset}&limit={limit + 1}"
-    )
-    series = sb_get(
-        f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,language,original_language"
-        f"&or=(language.ilike.{q},and(language.is.null,original_language.ilike.{q}))"
-        f"&order=id.desc&offset={offset}&limit={limit + 1}"
-    )
+    key = (lang_name or "").strip().lower()
+    terms = LANGUAGE_ALIASES.get(key, [key])
+
+    seen_movies = set()
+    movies = []
+    for t in terms:
+        q = quote(f"*{t}*")
+        rows = sb_get(
+            f"/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating,language"
+            f"&language.ilike.{q}&order=id.desc&limit=100"
+        )
+        for r in rows:
+            if r["id"] not in seen_movies:
+                seen_movies.add(r["id"])
+                movies.append(r)
+
+    seen_series = set()
+    series = []
+    for t in terms:
+        q = quote(f"*{t}*")
+        rows = sb_get(
+            f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,language"
+            f"&language.ilike.{q}&order=id.desc&limit=100"
+        )
+        for r in rows:
+            if r["id"] not in seen_series:
+                seen_series.add(r["id"])
+                series.append(r)
 
     combined = [{"kind": "movie", "row": r} for r in movies] + [
         {"kind": "series", "row": r} for r in series
     ]
-    # فلترة دقيقة: لو language الأساسية موجودة ومختلفة عن lang_name نستبعده
-    filtered = []
-    target = lang_name.lower()
-    for entry in combined:
-        row = entry["row"]
-        base_lang = (row.get("language") or "").strip().lower()
-        fallback_lang = (row.get("original_language") or "").strip().lower()
-        effective = base_lang if base_lang else fallback_lang
-        if target in effective or effective in target:
-            filtered.append(entry)
+    combined.sort(key=lambda x: int(x["row"].get("id") or 0), reverse=True)
 
-    page_items = filtered[offset : offset + limit]
-    has_more = (offset + limit) < len(filtered)
+    page_items = combined[offset : offset + limit]
+    has_more = (offset + limit) < len(combined)
     return page_items, has_more
 
 
@@ -720,7 +738,37 @@ def show_paginated_list(
 
 
 
+def _find_media_id_for_sub(sub: dict) -> tuple[str | None, int | None]:
+    mtype = sub.get("media_type")
+    title_en = (sub.get("title_en") or "").strip()
+    mkey = (sub.get("media_key") or "").strip()
 
+    candidate_names = []
+    if title_en:
+        candidate_names.append(title_en)
+    if mkey:
+        parts = mkey.split(":")
+        if len(parts) >= 2 and parts[1]:
+            candidate_names.append(parts[1].replace("-", " "))
+
+    if mtype == "movie":
+        for name in candidate_names:
+            q = quote(f"*{name[:35]}*")
+            rows = sb_get(
+                f"/movies?select=id&or=(title_en.ilike.{q},scraped_title.ilike.{q})&limit=1"
+            )
+            if rows:
+                return "movie", int(rows[0]["id"])
+    elif mtype == "series":
+        for name in candidate_names:
+            q = quote(f"*{name[:35]}*")
+            rows = sb_get(
+                f"/series?select=id&or=(title_en.ilike.{q},parsed_title.ilike.{q})&limit=1"
+            )
+            if rows:
+                return "series", int(rows[0]["id"])
+
+    return None, None
 
 
 def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
@@ -745,10 +793,20 @@ def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
     buttons = []
     for s in chunk:
         icon = "📺" if s["media_type"] == "series" else "🎬"
-        label = f"{icon} {s['title_en']} (إلغاء المتابعة)"
-        if len(label) > 62:
-            label = label[:59] + "..."
-        buttons.append([{"text": label, "callback_data": f"unsub_{s['id']}_{page}"}])
+        title_txt = s.get("title_en") or "عمل"
+        if len(title_txt) > 28:
+            title_txt = title_txt[:25] + "..."
+
+        row_btns = [
+            {"text": f"❌ إلغاء ({title_txt})", "callback_data": f"unsub_{s['id']}_{page}"}
+        ]
+        found_kind, found_id = _find_media_id_for_sub(s)
+        if found_kind == "movie" and found_id:
+            row_btns.append({"text": f"{icon} عرض", "callback_data": f"movie_{found_id}_my_subs_0"})
+        elif found_kind == "series" and found_id:
+            row_btns.append({"text": f"{icon} عرض", "callback_data": f"series_{found_id}_my_subs_0"})
+
+        buttons.append(row_btns)
 
     nav = []
     if page > 0:
@@ -765,6 +823,8 @@ def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
         reply_markup={"inline_keyboard": buttons},
         message_id=message_id,
     )
+
+
 # ==========================================
 # عرض الكروت (الأساسي أولاً ثم TMDB، بدون ID)
 # ==========================================
@@ -779,6 +839,9 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_ac
         return
 
     m = rows[0]
+
+    
+
     title_en = pick_english_title(m, kind="movie")
     media_key = make_media_key(m, "movie")
     subscribed = is_subscribed(chat_id, "movie", media_key)
@@ -792,6 +855,10 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_ac
     category_ar = format_category_ar(category_raw)
     story_ar = pick_basic_or_tmdb(m, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً.")
     cast_str = format_cast(m.get("cast_members"))
+
+    views_count = record_and_get_views("movies", int(movie_id), m.get("views"))
+    # وأضف في lines:
+    lines.append(f"👁 المشاهدات: <b>{esc(views_count)}</b>")
 
     lines = [f"🎬 <b>{esc(title_en)}</b>"]
     if yr_display:
@@ -1011,6 +1078,8 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
         return
 
     ep = rows[0]
+    views_count = record_and_get_views("episodes", int(ep_id), ep.get("views"))
+
     lines = [f"📺 <b>الموسم {ep['season_number']} — الحلقة {ep['episode_number']}</b>"]
     if ep.get("name"):
         lines.append(f"📌 الاسم: <b>{esc(ep['name'])}</b>")
@@ -1020,6 +1089,7 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
         lines.append(f"⏱ المدة: <b>{esc(ep['runtime'])} دقيقة</b>")
     if ep.get("is_last_episode"):
         lines.append("🏁 الحالة: <b>الحلقة الأخيرة</b>")
+    lines.append(f"👁 المشاهدات: <b>{esc(views_count)}</b>")
     if ep.get("overview"):
         lines.append(f"\n📝 <b>الوصف:</b>\n{esc(ep['overview'])}")
 
@@ -1053,7 +1123,100 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
 # ==========================================
 # البحث والتحديثات
 # ==========================================
+from difflib import SequenceMatcher
+
+BANNED_SEARCH_WORDS = {
+    "sex", "porn", "xxx", "18+", "سكس", "اباحي", "إباحي", "بورنو",
+}
+
+
+def _is_banned_query(query: str) -> bool:
+    q_low = (query or "").strip().lower()
+    q_norm = normalize_query(query)
+    for bad in BANNED_SEARCH_WORDS:
+        if bad in q_low or bad in q_norm:
+            return True
+    return False
+
+
+def _fuzzy_score(q_clean: str, candidate: str) -> float:
+    if not q_clean or not candidate:
+        return 0.0
+    c_clean = re.sub(r"[^a-z0-9\u0600-\u06ff]+", "", candidate.lower())
+    if not c_clean:
+        return 0.0
+    if q_clean in c_clean:
+        return 0.92
+    # تحقق من التتابع الجزئي للحروف (مفيد للأخطاء الإملائية مثل spidr man -> spiderman)
+    seq = SequenceMatcher(None, q_clean, c_clean).ratio()
+    # فحص تشابه كل كلمة في العنوان
+    words = re.findall(r"[a-z0-9\u0600-\u06ff]{2,}", candidate.lower())
+    best_word = max([SequenceMatcher(None, q_clean, w).ratio() for w in words] or [0.0])
+    return max(seq, best_word)
+
+
+def find_fuzzy_suggestions(query: str, mode: str = "all", limit: int = 5) -> list[dict]:
+    q_clean = re.sub(r"[^a-z0-9\u0600-\u06ff]+", "", (query or "").lower())
+    if len(q_clean) < 2:
+        return []
+
+    scored = []
+    if mode in ("all", "movie"):
+        m_rows = sb_get("/movies?select=id,scraped_title,title_ar,title_en,year,scraped_year,rate,tmdb_rating&order=id.desc&limit=250") or []
+        for r in m_rows:
+            titles = [r.get("title_en"), r.get("scraped_title"), r.get("title_ar")]
+            best = max([_fuzzy_score(q_clean, t) for t in titles if t] or [0.0])
+            if best >= 0.52:
+                scored.append((best, {"kind": "movie", "row": r}))
+
+    if mode in ("all", "series"):
+        s_rows = sb_get("/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating&order=id.desc&limit=250") or []
+        for r in s_rows:
+            titles = [r.get("title_en"), r.get("parsed_title"), r.get("title_ar")]
+            best = max([_fuzzy_score(q_clean, t) for t in titles if t] or [0.0])
+            if best >= 0.52:
+                scored.append((best, {"kind": "series", "row": r}))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [item for _, item in scored[:limit]]
+
+
+def _send_did_you_mean(chat_id: int, query: str, suggestions: list[dict], message_id: int = None, reason_text: str = ""):
+    buttons = []
+    for entry in suggestions:
+        kind = entry["kind"]
+        row = entry["row"]
+        title = pick_english_title(row, kind=kind)
+        yr = str(pick_basic_or_tmdb(row, ["year", "scraped_year", "release_year"], ["release_date"], ""))[:4]
+        icon = "🎬" if kind == "movie" else "📺"
+        label = f"{icon} {title}" + (f" ({yr})" if yr else "")
+        if len(label) > 62:
+            label = label[:59] + "..."
+        cb = f"movie_{row['id']}_home" if kind == "movie" else f"series_{row['id']}_home"
+        buttons.append([{"text": label, "callback_data": cb}])
+
+    buttons.append([{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}])
+    prefix = f"{reason_text}\n\n" if reason_text else f"😕 لم أجد نتيجة مباشرة لـ <b>{esc(query)}</b>.\n"
+    send_message(
+        chat_id,
+        f"{prefix}🤔 <b>هل تقصد:</b>",
+        reply_markup={"inline_keyboard": buttons},
+        message_id=message_id,
+    )
+
+
 def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_id: int = None):
+    if _is_banned_query(query):
+        fallback_items, _ = fetch_latest_movies(offset=0, limit=4)
+        _send_did_you_mean(
+            chat_id=chat_id,
+            query=query,
+            suggestions=fallback_items,
+            message_id=message_id,
+            reason_text="⚠️ هذه الكلمة غير متاحة في البحث، إليك بعض الترشيحات المتاحة:",
+        )
+        return
+
     combined = []
     if mode in ("all", "movie"):
         for m in search_movies_smart(query, limit=24):
@@ -1063,6 +1226,11 @@ def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_
             combined.append({"kind": "series", "row": s})
 
     if not combined:
+        suggestions = find_fuzzy_suggestions(query, mode=mode, limit=5)
+        if suggestions:
+            _send_did_you_mean(chat_id, query, suggestions, message_id=message_id)
+            return
+
         send_message(
             chat_id,
             f"😕 لم أجد نتائج مطابقة لـ <b>{esc(query)}</b>.\nجرّب كلمة أبسط أو بالإنجليزية.",
@@ -1097,7 +1265,6 @@ def run_search_view(chat_id: int, query: str, mode: str, page: int = 0, message_
         message_id=message_id,
     )
 
-
 import random
 
 RANDOM_GENRES = [
@@ -1127,10 +1294,30 @@ def _extract_rating_num(row: dict) -> float:
     except (ValueError, TypeError):
         return -1.0
 
+GENRE_ALIASES = {
+    "horror": ["horror", "رعب"],
+    "action": ["action", "أكشن", "اكشن"],
+    "comedy": ["comedy", "كوميدي", "كوميديا"],
+    "drama": ["drama", "دراما"],
+    "sci-fi": ["sci-fi", "science fiction", "خيال علمي"],
+    "mystery": ["mystery", "غموض"],
+    "romance": ["romance", "رومانسي", "رومانسية"],
+    "crime": ["crime", "جريمة"],
+    "thriller": ["thriller", "إثارة", "اثارة", "غموض"],
+    "adventure": ["adventure", "مغامرات", "مغامرة"],
+    "animation": ["animation", "أنمي", "انمي", "رسوم متحركة"],
+    "family": ["family", "عائلي", "عائليه"],
+    "fantasy": ["fantasy", "فانتازيا"],
+}
+
 
 def _matches_genre(row: dict, genre_en: str) -> bool:
     if not genre_en or genre_en == "any":
         return True
+
+    key = genre_en.strip().lower()
+    terms = GENRE_ALIASES.get(key, [key])
+
     val = pick_basic_or_tmdb(
         row,
         basic_keys=["category", "genre", "genres"],
@@ -1140,8 +1327,15 @@ def _matches_genre(row: dict, genre_en: str) -> bool:
     if isinstance(val, list):
         haystack = " ".join(str(x) for x in val).lower()
     else:
-        haystack = str(val).lower()
-    return genre_en.lower() in haystack
+        haystack = str(val or "").lower()
+
+    haystack_norm = normalize_query(haystack)
+    for t in terms:
+        t_low = t.lower()
+        t_norm = normalize_query(t)
+        if (t_low and t_low in haystack) or (t_norm and t_norm in haystack_norm):
+            return True
+    return False
 
 
 def show_random_type_menu(chat_id: int, message_id: int = None):
@@ -1236,18 +1430,17 @@ def pick_and_send_random_media(
     candidates = []
 
     if media_kind in ("movie", "any"):
-        m_rows = sb_get("/movies?select=*&order=id.desc&limit=120") or []
+        m_rows = sb_get("/movies?select=*&order=id.desc&limit=300") or []
         for r in m_rows:
             if _matches_genre(r, genre_en):
                 candidates.append(("movie", r))
 
     if media_kind in ("series", "any"):
-        s_rows = sb_get("/series?select=*&order=id.desc&limit=120") or []
+        s_rows = sb_get("/series?select=*&order=id.desc&limit=300") or []
         for r in s_rows:
             if _matches_genre(r, genre_en):
                 candidates.append(("series", r))
 
-    # فلترة حسب مستوى التقييم مع الحفاظ على مرونة لو قاعدة البيانات فيها أرقام بصيغ مختلفة
     rated_pool = []
     for kind, row in candidates:
         score = _extract_rating_num(row)
@@ -1255,20 +1448,24 @@ def pick_and_send_random_media(
 
     valid_scores = [x for x in rated_pool if x[2] >= 0]
 
-    if rating_tier == "high" and valid_scores:
-        # نعتبر المرتفع >= 6.5 أو أعلى نصف متاح
-        high_list = [x for x in valid_scores if x[2] >= 6.5]
-        if not high_list:
-            valid_scores.sort(key=lambda x: x[2], reverse=True)
-            high_list = valid_scores[: max(1, len(valid_scores) // 2)]
-        pool = [(k, r) for k, r, _ in high_list]
-    elif rating_tier == "low" and valid_scores:
-        # نعتبر المنخفض < 6.0 أو أقل نصف متاح
-        low_list = [x for x in valid_scores if x[2] < 6.0]
-        if not low_list:
-            valid_scores.sort(key=lambda x: x[2])
-            low_list = valid_scores[: max(1, len(valid_scores) // 2)]
-        pool = [(k, r) for k, r, _ in low_list]
+    if rating_tier == "high":
+        if valid_scores:
+            high_list = [x for x in valid_scores if x[2] >= 6.5]
+            if not high_list:
+                valid_scores.sort(key=lambda x: x[2], reverse=True)
+                high_list = valid_scores[: max(1, len(valid_scores) // 2)]
+            pool = [(k, r) for k, r, _ in high_list]
+        else:
+            pool = [(k, r) for k, r, _ in rated_pool]
+    elif rating_tier == "low":
+        if valid_scores:
+            low_list = [x for x in valid_scores if x[2] < 6.0]
+            if not low_list:
+                valid_scores.sort(key=lambda x: x[2])
+                low_list = valid_scores[: max(1, len(valid_scores) // 2)]
+            pool = [(k, r) for k, r, _ in low_list]
+        else:
+            pool = [(k, r) for k, r, _ in rated_pool]
     else:
         pool = [(k, r) for k, r, _ in rated_pool]
 
@@ -1307,8 +1504,6 @@ def pick_and_send_random_media(
             back_cb="rnd_start",
             extra_action_btn=retry_btn,
         )
-
-
 def handle_update(update: dict):
     if "message" in update:
         msg = update["message"]
@@ -1561,6 +1756,22 @@ def handle_update(update: dict):
                 rating_tier=rating_tier,
                 message_id=message_id,
             )
+
+def record_and_get_views(table_name: str, row_id: int, current_val=0) -> int:
+    res = http_json_request(
+        "POST",
+        f"{SUPABASE_REST}/rpc/increment_media_views",
+        payload={"p_table": table_name, "p_id": int(row_id)},
+        extra_headers=HEADERS_SB,
+    )
+    if isinstance(res, int):
+        return res
+    if isinstance(res, list) and res and isinstance(res[0], int):
+        return res[0]
+    try:
+        return int(current_val or 0) + 1
+    except Exception:
+        return 1
 
 # ==========================================
 # نقطة الدخول لـ Vercel
