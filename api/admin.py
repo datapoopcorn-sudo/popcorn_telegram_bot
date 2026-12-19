@@ -344,7 +344,7 @@ class handler(BaseHTTPRequestHandler):
         elif action == "create":
             table = body.get("table")
             fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes") or not isinstance(fields, dict):
+            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not isinstance(fields, dict):
                 self._send_json(400, {"ok": False, "error": "Invalid parameters"})
                 return
             res, status, _ = http_req(
