@@ -504,12 +504,37 @@
               <p class="story">${esc(story)}</p>
               ${cast3.length ? `<div class="cast-row">${cast3.map(n => `<span class="cast-tag"> ${esc(n)}</span>`).join("")}</div>` : ""}
               <a class="watch-btn" href="${watchUrl}"> مشاهدة الآن</a>
-              <button type="button" class="hide-btn" onclick="toggleSlideDetails(${idx}, event)"> إخفاء التفاصيل</button>
+              <button type="button" class="hide-btn"> إخفاء التفاصيل</button>
             </div>
           </div>
         </section>
       `;
     }).join("");
+
+    function setSlideCleanMode(idx, hidden) {
+    const slide = document.querySelector(`.slide[data-idx="${idx}"]`);
+    if (!slide) return;
+    slide.classList.toggle("details-hidden", hidden);
+    document.body.classList.toggle("clean-mode", hidden);
+  }
+
+  container.addEventListener("click", (e) => {
+    const hideBtn = e.target.closest(".hide-btn");
+    if (hideBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const slide = hideBtn.closest(".slide");
+      if (slide) {
+        setSlideCleanMode(Number(slide.dataset.idx), true);
+      }
+      return;
+    }
+
+    const slide = e.target.closest(".slide");
+    if (slide && slide.classList.contains("details-hidden")) {
+      setSlideCleanMode(Number(slide.dataset.idx), false);
+    }
+  });
 
     setupObserver();
   }
@@ -541,6 +566,30 @@
   }
 
   init();
+
+  (function bindCleanMode() {
+  const timeline = document.getElementById("timeline");
+  if (!timeline) return;
+
+  timeline.addEventListener("click", (e) => {
+    const hideBtn = e.target.closest(".hide-btn");
+    if (hideBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const slide = hideBtn.closest(".slide");
+      if (!slide) return;
+      slide.classList.add("details-hidden");
+      document.body.classList.add("clean-mode");
+      return;
+    }
+
+    const slide = e.target.closest(".slide");
+    if (slide && slide.classList.contains("details-hidden")) {
+      slide.classList.remove("details-hidden");
+      document.body.classList.remove("clean-mode");
+    }
+  });
+})();
 </script>
 </body>
 </html>
