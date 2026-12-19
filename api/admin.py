@@ -27,7 +27,7 @@ HEADERS_SB = {
 
 def http_req(method: str, url: str, payload=None, extra_headers: dict = None):
     if not url:
-        return None, 500, ""
+        return {"error": "Missing URL"}, 500, ""
     headers = {"User-Agent": "FasharAdmin/1.0"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -54,8 +54,9 @@ def http_req(method: str, url: str, payload=None, extra_headers: dict = None):
         print(f"HTTP {method} Error ({url}):", e)
         return {"error": str(e)}, 500, ""
 
+
 def sb_count(table: str, filter_qs: str = "") -> int:
-    q = f"?select=id&limit=1"
+    q = "?select=id&limit=1"
     if filter_qs:
         q += f"&{filter_qs}"
     _, status, cr = http_req(
@@ -86,6 +87,7 @@ def check_auth(headers, qs) -> tuple[bool, str]:
         return False, f"Mismatch (received len={len(tok)}, expected len={len(ADMIN_KEY)})"
     return True, "OK"
 
+
 def get_dashboard_stats():
     total_movies = sb_count("movies")
     total_series = sb_count("series")
@@ -96,7 +98,10 @@ def get_dashboard_stats():
     # جودة البيانات (النواقص)
     movies_no_story = sb_count("movies", "or=(story.is.null,story.eq.)")
     movies_no_cover = sb_count("movies", "or=(cover_url.is.null,cover_url.eq.)")
-    movies_no_dl = sb_count("movies", "and=(download_720.is.null,download_480.is.null,download_240.is.null)")
+    movies_no_dl = sb_count(
+        "movies",
+        "and=(download_720.is.null,download_480.is.null,download_240.is.null)",
+    )
     series_no_story = sb_count("series", "or=(story.is.null,story.eq.)")
     series_no_cover = sb_count("series", "or=(cover_url.is.null,cover_url.eq.)")
 
@@ -190,7 +195,7 @@ def send_broadcast(text: str, target: str = "all", limit: int = 200):
         return {"sent": 0, "failed": 0, "total": 0}
 
     if target == "subscribers":
-        rows = sb_get(f"/bot_subscriptions?select=chat_id&limit=1000")
+        rows = sb_get("/bot_subscriptions?select=chat_id&limit=1000")
         chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
     else:
         rows = sb_get(f"/bot_users?select=chat_id&order=last_seen.desc.nullslast&limit={limit}")
@@ -209,7 +214,7 @@ def send_broadcast(text: str, target: str = "all", limit: int = 200):
                 "disable_web_page_preview": False,
             },
         )
-        if res and res.get("ok"):
+        if isinstance(res, dict) and res.get("ok"):
             sent += 1
         else:
             failed += 1
@@ -232,8 +237,6 @@ class handler(BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True})
 
     def do_GET(self):
-        
-
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         ok, reason = check_auth(self.headers, qs)
@@ -253,7 +256,10 @@ class handler(BaseHTTPRequestHandler):
             page = int((qs.get("page", ["0"])[0] or "0"))
             limit = min(50, max(5, int((qs.get("limit", ["20"])[0] or "20"))))
             rows, total = list_media(table, q=q, filter_mode=fmode, page=page, limit=limit)
-            self._send_json(200, {"ok": True, "rows": rows, "total": total, "page": page, "limit": limit})
+            self._send_json(
+                200,
+                {"ok": True, "rows": rows, "total": total, "page": page, "limit": limit},
+            )
 
         elif action == "episodes":
             sid = int(qs.get("series_id", ["0"])[0] or "0")
@@ -273,7 +279,9 @@ class handler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "rows": rows})
 
         elif action == "subs":
-            rows = sb_get("/bot_subscriptions?select=id,chat_id,media_type,media_key,title_en,last_known_state&order=id.desc&limit=150")
+            rows = sb_get(
+                "/bot_subscriptions?select=id,chat_id,media_type,media_key,title_en,last_known_state&order=id.desc&limit=150"
+            )
             self._send_json(200, {"ok": True, "rows": rows})
 
         elif action == "franchises":
@@ -285,19 +293,22 @@ class handler(BaseHTTPRequestHandler):
             items = sb_get(
                 f"/franchise_items?select=*&franchise_id=eq.{fid}&order=sort_order.asc,id.asc&limit=300"
             )
-            # إرفاق اسم العمل والسنة لعرضهم بوضوح في لوحة التحكم
             enriched = []
             for it in items:
                 mt = it.get("media_type")
                 mid = it.get("media_id")
                 title, yr = "", ""
                 if mt == "movie" and mid:
-                    m = sb_get(f"/movies?select=title_en,scraped_title,year,scraped_year&id=eq.{mid}&limit=1")
+                    m = sb_get(
+                        f"/movies?select=title_en,scraped_title,year,scraped_year&id=eq.{mid}&limit=1"
+                    )
                     if m:
                         title = m[0].get("title_en") or m[0].get("scraped_title") or f"Movie #{mid}"
                         yr = str(m[0].get("year") or m[0].get("scraped_year") or "")[:4]
                 elif mt == "series" and mid:
-                    s = sb_get(f"/series?select=title_en,parsed_title,release_year&id=eq.{mid}&limit=1")
+                    s = sb_get(
+                        f"/series?select=title_en,parsed_title,release_year&id=eq.{mid}&limit=1"
+                    )
                     if s:
                         title = s[0].get("title_en") or s[0].get("parsed_title") or f"Series #{mid}"
                         yr = str(s[0].get("release_year") or "")[:4]
@@ -343,7 +354,11 @@ class handler(BaseHTTPRequestHandler):
             table = body.get("table")
             row_id = int(body.get("id") or 0)
             fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not row_id or not isinstance(fields, dict):
+            if (
+                table not in ("movies", "series", "episodes", "franchises", "franchise_items")
+                or not row_id
+                or not isinstance(fields, dict)
+            ):
                 self._send_json(400, {"ok": False, "error": "Invalid parameters"})
                 return
             payload = _normalize_fields(table, fields)
@@ -359,7 +374,10 @@ class handler(BaseHTTPRequestHandler):
         elif action == "create":
             table = body.get("table")
             fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not isinstance(fields, dict):
+            if (
+                table not in ("movies", "series", "episodes", "franchises", "franchise_items")
+                or not isinstance(fields, dict)
+            ):
                 self._send_json(400, {"ok": False, "error": "Invalid parameters"})
                 return
             payload = _normalize_fields(table, fields)
@@ -375,7 +393,18 @@ class handler(BaseHTTPRequestHandler):
         elif action == "delete":
             table = body.get("table")
             row_id = int(body.get("id") or 0)
-            if table not in ("movies", "series", "episodes", "bot_subscriptions", "franchises", "franchise_items") or not row_id:
+            if (
+                table
+                not in (
+                    "movies",
+                    "series",
+                    "episodes",
+                    "bot_subscriptions",
+                    "franchises",
+                    "franchise_items",
+                )
+                or not row_id
+            ):
                 self._send_json(400, {"ok": False, "error": "Invalid parameters"})
                 return
             res, status, _ = http_req(
@@ -385,122 +414,6 @@ class handler(BaseHTTPRequestHandler):
             )
             ok_res = status in (200, 204)
             self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
-
-        elif action == "broadcast":
-            text = (body.get("text") or "").strip()
-            target = (body.get("target") or "all").strip()
-            limit = min(500, max(1, int(body.get("limit") or 200)))
-            result = send_broadcast(text=text, target=target, limit=limit)
-            self._send_json(200, {"ok": True, "result": result})
-
-        else:
-            self._send_json(400, {"ok": False, "error": "Unknown action"})
-
-        def _normalize_fields(tbl: str, raw_fields: dict) -> dict:
-            cleaned = {k: v for k, v in raw_fields.items() if k != "id"}
-            int_cols = {
-                "franchises": {"sort_order"},
-                "franchise_items": {"franchise_id", "media_id", "sort_order"},
-            }.get(tbl, set())
-            for col in int_cols:
-                if col in cleaned and cleaned[col] is not None and cleaned[col] != "":
-                    try:
-                        cleaned[col] = int(cleaned[col])
-                    except (ValueError, TypeError):
-                        pass
-            return cleaned
-
-        if action == "update":
-            table = body.get("table")
-            row_id = int(body.get("id") or 0)
-            fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not row_id or not isinstance(fields, dict):
-                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
-                return
-            payload = _normalize_fields(table, fields)
-            res, status, _ = http_req(
-                "PATCH",
-                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
-                payload=payload,
-                extra_headers=HEADERS_SB,
-            )
-            ok = status in (200, 204)
-            self._send_json(200 if ok else status, {"ok": ok, "status": status, "result": res})
-
-        elif action == "create":
-            table = body.get("table")
-            fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not isinstance(fields, dict):
-                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
-                return
-            payload = _normalize_fields(table, fields)
-            res, status, _ = http_req(
-                "POST",
-                f"{SUPABASE_REST}/{table}",
-                payload=payload,
-                extra_headers=HEADERS_SB,
-            )
-            ok = status in (200, 201)
-            self._send_json(200 if ok else status, {"ok": ok, "status": status, "result": res})
-
-        parsed = urlparse(self.path)
-        qs = parse_qs(parsed.query)
-        ok, reason = check_auth(self.headers, qs)
-        if not ok:
-            self._send_json(401, {"ok": False, "error": reason})
-            return
-
-        length = int(self.headers.get("Content-Length", 0))
-        raw = self.rfile.read(length) if length else b"{}"
-        try:
-            body = json.loads(raw.decode("utf-8"))
-        except Exception:
-            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
-            return
-
-        action = (body.get("action") or "").strip()
-
-        if action == "update":
-            table = body.get("table")
-            row_id = int(body.get("id") or 0)
-            fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not row_id or not isinstance(fields, dict):
-                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
-                return
-            res, status, _ = http_req(
-                "PATCH",
-                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
-                payload=fields,
-                extra_headers=HEADERS_SB,
-            )
-            self._send_json(200 if status in (200, 204) else 500, {"ok": status in (200, 204), "result": res})
-
-        elif action == "create":
-            table = body.get("table")
-            fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not isinstance(fields, dict):
-                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
-                return
-            res, status, _ = http_req(
-                "POST",
-                f"{SUPABASE_REST}/{table}",
-                payload=fields,
-                extra_headers=HEADERS_SB,
-            )
-            self._send_json(200 if status in (200, 201) else 500, {"ok": status in (200, 201), "result": res})
-
-        elif action == "delete":
-            table = body.get("table")
-            row_id = int(body.get("id") or 0)
-            if table not in ("movies", "series", "episodes", "bot_subscriptions", "franchises", "franchise_items") or not row_id:
-                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
-                return
-            _, status, _ = http_req(
-                "DELETE",
-                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
-                extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
-            )
-            self._send_json(200 if status in (200, 204) else 500, {"ok": status in (200, 204)})
 
         elif action == "broadcast":
             text = (body.get("text") or "").strip()
