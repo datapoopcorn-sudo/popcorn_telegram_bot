@@ -277,6 +277,34 @@ class handler(BaseHTTPRequestHandler):
             rows = sb_get("/bot_subscriptions?select=id,chat_id,media_type,media_key,title_en,last_known_state&order=id.desc&limit=150")
             self._send_json(200, {"ok": True, "rows": rows})
 
+        elif action == "franchises":
+            rows = sb_get("/franchises?select=*&order=sort_order.asc,id.desc&limit=200")
+            self._send_json(200, {"ok": True, "rows": rows})
+
+        elif action == "franchise_items":
+            fid = int(qs.get("franchise_id", ["0"])[0] or "0")
+            items = sb_get(
+                f"/franchise_items?select=*&franchise_id=eq.{fid}&order=sort_order.asc,id.asc&limit=300"
+            )
+            # إرفاق اسم العمل والسنة لعرضهم بوضوح في لوحة التحكم
+            enriched = []
+            for it in items:
+                mt = it.get("media_type")
+                mid = it.get("media_id")
+                title, yr = "", ""
+                if mt == "movie" and mid:
+                    m = sb_get(f"/movies?select=title_en,scraped_title,year,scraped_year&id=eq.{mid}&limit=1")
+                    if m:
+                        title = m[0].get("title_en") or m[0].get("scraped_title") or f"Movie #{mid}"
+                        yr = str(m[0].get("year") or m[0].get("scraped_year") or "")[:4]
+                elif mt == "series" and mid:
+                    s = sb_get(f"/series?select=title_en,parsed_title,release_year&id=eq.{mid}&limit=1")
+                    if s:
+                        title = s[0].get("title_en") or s[0].get("parsed_title") or f"Series #{mid}"
+                        yr = str(s[0].get("release_year") or "")[:4]
+                enriched.append({**it, "title": title, "year": yr})
+            self._send_json(200, {"ok": True, "rows": enriched})
+
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
 
@@ -302,7 +330,7 @@ class handler(BaseHTTPRequestHandler):
             table = body.get("table")
             row_id = int(body.get("id") or 0)
             fields = body.get("fields") or {}
-            if table not in ("movies", "series", "episodes") or not row_id or not isinstance(fields, dict):
+            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not row_id or not isinstance(fields, dict):
                 self._send_json(400, {"ok": False, "error": "Invalid parameters"})
                 return
             res, status, _ = http_req(
@@ -330,7 +358,7 @@ class handler(BaseHTTPRequestHandler):
         elif action == "delete":
             table = body.get("table")
             row_id = int(body.get("id") or 0)
-            if table not in ("movies", "series", "episodes", "bot_subscriptions") or not row_id:
+            if table not in ("movies", "series", "episodes", "bot_subscriptions", "franchises", "franchise_items") or not row_id:
                 self._send_json(400, {"ok": False, "error": "Invalid parameters"})
                 return
             _, status, _ = http_req(

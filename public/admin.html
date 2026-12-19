@@ -152,6 +152,7 @@
     <button class="tab" data-tab="movies" onclick="switchTab('movies')">🎬 الأفلام</button>
     <button class="tab" data-tab="series" onclick="switchTab('series')">📺 المسلسلات والحلقات</button>
     <button class="tab" data-tab="users" onclick="switchTab('users')">👥 المستخدمون والمتابعات</button>
+    <button class="tab" data-tab="franchises" onclick="switchTab('franchises')">🗂 السلاسل</button>
     <button class="tab" data-tab="broadcast" onclick="switchTab('broadcast')">📢 البث والإشعارات</button>
   </div>
 
@@ -253,6 +254,27 @@
       </div>
       <button class="btn btn-primary" onclick="sendBroadcast()">🚀 إرسال الآن</button>
       <div id="bcResult" style="margin-top:12px;font-size:13px;color:var(--muted);"></div>
+    </div>
+  </section>
+
+  <!-- السلاسل -->
+  <section id="tab-franchises" class="hidden">
+    <div class="panel">
+      <div class="toolbar">
+        <button class="btn btn-primary" onclick="openCreateFranchise()">➕ إضافة سلسلة جديدة</button>
+      </div>
+      <div class="table-wrap"><table id="franchisesTbl"></table></div>
+    </div>
+
+    <div class="panel hidden" id="frItemsPanel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+        <h3 id="frItemsTitle" style="margin:0;">عناصر السلسلة</h3>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm btn-primary" onclick="openAddFranchiseItem()">➕ إضافة فيلم/مسلسل للسلسلة</button>
+          <button class="btn btn-sm" onclick="document.getElementById('frItemsPanel').classList.add('hidden')">إغلاق</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table id="frItemsTbl"></table></div>
     </div>
   </section>
 </div>
@@ -383,6 +405,96 @@
     else if (currentTab === "movies") loadMovies(0);
     else if (currentTab === "series") loadSeries(0);
     else if (currentTab === "users") loadUsersAndSubs();
+    else if (currentTab === "franchises") loadFranchises();
+  }
+
+  let activeFranchiseId = null;
+
+  async function loadFranchises() {
+    const res = await apiGet("action=franchises");
+    if (!res.ok) return;
+    window._lastFranchises = res.rows || [];
+    document.getElementById("franchisesTbl").innerHTML =
+      `<tr><th>#</th><th>اسم السلسلة</th><th>الترتيب</th><th>رسالة التعجب</th><th>إجراءات</th></tr>` +
+      window._lastFranchises.map((f, i) => `
+        <tr>
+          <td>${f.id}</td>
+          <td><b>${esc(f.title)}</b></td>
+          <td>${f.sort_order ?? 0}</td>
+          <td>${f.note ? '<span class="badge b-ok">موجودة</span>' : '<span class="badge b-warn">بدون</span>'}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-sm" onclick="loadFranchiseItems(${f.id}, '${esc(f.title)}')">📋 التايم لاين</button>
+            <button class="btn btn-sm" onclick="openEditFranchise(window._lastFranchises[${i}])">✏️ تعديل</button>
+            <button class="btn btn-sm btn-danger" onclick="delItem('franchises', ${f.id}, loadFranchises)">🗑</button>
+          </td>
+        </tr>`).join("");
+  }
+
+  function openCreateFranchise() {
+    currentModal = { mode: "create", table: "franchises", id: null };
+    document.getElementById("modalTitle").textContent = "إضافة سلسلة جديدة";
+    renderModalForm([
+      ["title", "اسم السلسلة", "text"],
+      ["sort_order", "ترتيب الظهور في البوت", "text"],
+      ["note", "نص رسالة علامة التعجب (اختياري)", "textarea"],
+    ], { sort_order: 0 });
+    document.getElementById("editModal").classList.add("open");
+  }
+
+  function openEditFranchise(row) {
+    currentModal = { mode: "update", table: "franchises", id: row.id };
+    document.getElementById("modalTitle").textContent = `تعديل سلسلة #${row.id}`;
+    renderModalForm([
+      ["title", "اسم السلسلة", "text"],
+      ["sort_order", "ترتيب الظهور في البوت", "text"],
+      ["note", "نص رسالة علامة التعجب (اختياري)", "textarea"],
+    ], row);
+    document.getElementById("editModal").classList.add("open");
+  }
+
+  async function loadFranchiseItems(fid, title) {
+    activeFranchiseId = fid;
+    const res = await apiGet(`action=franchise_items&franchise_id=${fid}`);
+    if (!res.ok) return;
+    window._lastFrItems = res.rows || [];
+    document.getElementById("frItemsPanel").classList.remove("hidden");
+    document.getElementById("frItemsTitle").textContent = `تايم لاين: ${title}`;
+    document.getElementById("frItemsTbl").innerHTML =
+      `<tr><th>الترتيب</th><th>النوع</th><th>العمل</th><th>إجراءات</th></tr>` +
+      window._lastFrItems.map((it, i) => `
+        <tr>
+          <td>${it.sort_order ?? 0}</td>
+          <td>${it.media_type === "series" ? "مسلسل" : "فيلم"}</td>
+          <td><b>${esc(it.title || "#" + it.media_id)}</b> ${it.year ? `(${esc(it.year)})` : ""}</td>
+          <td>
+            <button class="btn btn-sm" onclick="openEditFranchiseItem(window._lastFrItems[${i}])">✏️</button>
+            <button class="btn btn-sm btn-danger" onclick="delItem('franchise_items', ${it.id}, () => loadFranchiseItems(${fid}, '${esc(title)}'))">🗑</button>
+          </td>
+        </tr>`).join("");
+  }
+
+  function openAddFranchiseItem() {
+    if (!activeFranchiseId) return;
+    currentModal = { mode: "create", table: "franchise_items", id: null };
+    document.getElementById("modalTitle").textContent = "إضافة عمل للتايم لاين";
+    renderModalForm([
+      ["franchise_id", "ID السلسلة", "text"],
+      ["media_type", "النوع (movie أو series)", "text"],
+      ["media_id", "ID الفيلم أو المسلسل", "text"],
+      ["sort_order", "الترتيب في التايم لاين", "text"],
+    ], { franchise_id: activeFranchiseId, media_type: "movie", sort_order: (window._lastFrItems || []).length + 1 });
+    document.getElementById("editModal").classList.add("open");
+  }
+
+  function openEditFranchiseItem(row) {
+    currentModal = { mode: "update", table: "franchise_items", id: row.id };
+    document.getElementById("modalTitle").textContent = `تعديل ترتيب #${row.id}`;
+    renderModalForm([
+      ["media_type", "النوع (movie أو series)", "text"],
+      ["media_id", "ID الفيلم أو المسلسل", "text"],
+      ["sort_order", "الترتيب في التايم لاين", "text"],
+    ], row);
+    document.getElementById("editModal").classList.add("open");
   }
 
   async function loadStats() {

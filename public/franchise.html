@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>فشار — خريطة السلسلة</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #07090e;
+      --accent: #e50914;
+      --gold: #ffc107;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --glass: rgba(15, 20, 32, 0.72);
+      --border: rgba(255, 255, 255, 0.14);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Cairo', sans-serif; }
+    html, body {
+      background: var(--bg);
+      color: var(--text);
+      height: 100%;
+      overflow-x: hidden;
+      scroll-behavior: smooth;
+    }
+
+    /* Scroll Snap لعمل تجربة سينمائية شاشة كاملة لكل عمل */
+    .timeline-container {
+      height: 100dvh;
+      overflow-y: scroll;
+      scroll-snap-type: y mandatory;
+    }
+
+    .slide {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      scroll-snap-align: start;
+      overflow: hidden;
+      display: flex;
+      align-items: flex-end;
+      padding: 24px 20px 56px;
+    }
+
+    .slide-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      transform: scale(1.06);
+      transition: transform 1.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.8s ease;
+      opacity: 0.75;
+    }
+    .slide.active .slide-bg {
+      transform: scale(1);
+      opacity: 1;
+    }
+
+    .slide-overlay {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        to top,
+        rgba(7, 9, 14, 0.96) 5%,
+        rgba(7, 9, 14, 0.65) 42%,
+        rgba(7, 9, 14, 0.25) 100%
+      );
+    }
+
+    .slide-content {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 1050px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 24px;
+      align-items: end;
+      opacity: 0;
+      transform: translateY(28px);
+      transition: all 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .slide.active .slide-content {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 768px) {
+      .slide-content {
+        grid-template-columns: 1fr;
+        gap: 14px;
+      }
+      .slide { padding: 18px 16px 64px; }
+    }
+
+    .brand-side {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .order-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(229, 9, 20, 0.22);
+      border: 1px solid rgba(229, 9, 20, 0.55);
+      color: #ff9aa0;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .logo-img {
+      max-height: 92px;
+      max-width: min(320px, 78vw);
+      object-fit: contain;
+      filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.85));
+    }
+
+    .title-text {
+      font-size: clamp(1.55rem, 4.5vw, 2.5rem);
+      font-weight: 900;
+      text-shadow: 0 6px 20px rgba(0, 0, 0, 0.9);
+      direction: ltr;
+      text-align: right;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .chip.gold { color: var(--gold); border-color: rgba(255, 193, 7, 0.45); }
+
+    .info-card {
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      border-radius: 20px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    .story {
+      font-size: 13.5px;
+      line-height: 1.75;
+      color: var(--muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 4;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .cast-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .cast-tag {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 3px 9px;
+      border-radius: 8px;
+    }
+
+    .watch-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+      padding: 11px 18px;
+      border-radius: 12px;
+      font-weight: 800;
+      font-size: 14px;
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .watch-btn:hover { background: #ff1e29; transform: translateY(-2px); }
+
+    /* أيقونة علامة التعجب فوق */
+    .info-fab {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 50;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: var(--glass);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      color: #fff;
+      font-size: 20px;
+      font-weight: 900;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+    }
+
+    /* مؤشر التقدم الجانبي للتايم لاين */
+    .timeline-dots {
+      position: fixed;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.35);
+      transition: all 0.3s ease;
+      cursor: pointer;
+    }
+    .dot.active {
+      height: 24px;
+      background: var(--accent);
+    }
+
+    /* نص متحرك للـ Scroll لأسفل */
+    .scroll-hint {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 40;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      background: rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #e2e8f0;
+      backdrop-filter: blur(8px);
+      animation: bounceY 1.8s infinite;
+      pointer-events: none;
+    }
+    @keyframes bounceY {
+      0%, 100% { transform: translateX(-50%) translateY(0); }
+      50% { transform: translateX(-50%) translateY(6px); }
+    }
+
+    /* Popup الرسالة */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.78);
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal-box {
+      background: #121826;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 18px;
+      max-width: 460px;
+      width: 100%;
+      padding: 22px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .modal-box h3 { margin-bottom: 10px; font-size: 18px; }
+    .modal-box p { color: var(--muted); font-size: 14px; line-height: 1.8; white-space: pre-wrap; margin-bottom: 18px; }
+    .close-btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 8px 22px;
+      border-radius: 10px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .loading {
+      height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+
+<button id="infoFab" class="info-fab" onclick="openNote()">!</button>
+<div id="timelineDots" class="timeline-dots"></div>
+<div id="scrollHint" class="scroll-hint">⬇️ اسحب للأسفل للمتابعة في السلسلة</div>
+
+<div id="timeline" class="timeline-container">
+  <div class="loading">🍿 جاري تحميل خريطة السلسلة...</div>
+</div>
+
+<div id="noteModal" class="modal-bg" onclick="if(event.target===this)closeNote()">
+  <div class="modal-box">
+    <h3 id="noteTitle">معلومة عن السلسلة</h3>
+    <p id="noteText"></p>
+    <button class="close-btn" onclick="closeNote()">حسناً</button>
+  </div>
+</div>
+
+<script>
+  const SUPABASE_URL = "https://lrpvtihqsrbigwzbrrcg.supabase.co";
+  const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxycHZ0aWhxc3JiaWd3emJycmNnIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NzIzNDUwNCwiZXhwIjoyMTEyODEwNTA0fQ.F26lpKt00zPgZjtvFXLvjEw4brWgnXt0sthHe9zhv9g";
+
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg) { tg.ready(); tg.expand(); }
+
+  const franchiseId = Number(new URLSearchParams(location.search).get("id") || 0);
+  let totalSlides = 0;
+
+  async function sbFetch(path) {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1${path}`, {
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
+    });
+    if (!r.ok) return [];
+    return r.json();
+  }
+
+  function esc(s) {
+    return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+  }
+
+  function extractTop3Cast(castData) {
+    let arr = castData;
+    if (typeof castData === "string") {
+      try { arr = JSON.parse(castData); } catch { return []; }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr.slice(0, 3).map(a => typeof a === "object" ? (a.name || "") : String(a)).filter(Boolean);
+  }
+
+  function openNote() { document.getElementById("noteModal").classList.add("open"); }
+  function closeNote() { document.getElementById("noteModal").classList.remove("open"); }
+
+  async function init() {
+    const container = document.getElementById("timeline");
+    if (!franchiseId) {
+      container.innerHTML = `<div class="loading">معرّف السلسلة غير صحيح</div>`;
+      return;
+    }
+
+    const fRows = await sbFetch(`/franchises?id=eq.${franchiseId}&limit=1`);
+    if (!fRows.length) {
+      container.innerHTML = `<div class="loading">السلسلة غير موجودة</div>`;
+      return;
+    }
+    const franchise = fRows[0];
+    document.title = `${franchise.title} — فشار`;
+
+    // إظهار زر علامة التعجب فقط لو فيه نص رسالة
+    if (franchise.note && String(franchise.note).trim() !== "") {
+      document.getElementById("noteTitle").textContent = franchise.title;
+      document.getElementById("noteText").textContent = franchise.note.trim();
+      document.getElementById("infoFab").style.display = "flex";
+    }
+
+    const items = await sbFetch(
+      `/franchise_items?franchise_id=eq.${franchiseId}&order=sort_order.asc,id.asc&limit=100`
+    );
+    if (!items.length) {
+      container.innerHTML = `<div class="loading">لا توجد أعمال مضافة لهذه السلسلة بعد</div>`;
+      return;
+    }
+
+    const hydrated = [];
+    for (const it of items) {
+      if (it.media_type === "movie") {
+        const rows = await sbFetch(`/movies?id=eq.${it.media_id}&limit=1`);
+        if (rows.length) hydrated.push({ kind: "movie", data: rows[0] });
+      } else {
+        const rows = await sbFetch(`/series?id=eq.${it.media_id}&limit=1`);
+        if (rows.length) hydrated.push({ kind: "series", data: rows[0] });
+      }
+    }
+
+    totalSlides = hydrated.length;
+    const dotsEl = document.getElementById("timelineDots");
+    dotsEl.innerHTML = "";
+
+    container.innerHTML = hydrated.map((entry, idx) => {
+      const m = entry.data;
+      const isMovie = entry.kind === "movie";
+      const title = isMovie
+        ? (m.title_en || m.scraped_title || "Untitled")
+        : (m.title_en || m.parsed_title || "Untitled");
+      const year = String(m.year || m.scraped_year || m.release_year || m.release_date || "").slice(0, 4);
+      const rate = m.rate || m.tmdb_rating || "";
+      const backdrop = m.backdrop_url || m.cover_url || m.mdb_cover_url || "";
+      const logo = isMovie
+        ? (m.logo_url || m.logo_en_url || "")
+        : (m.logo_en_url || m.logo_ar_url || m.logo_url || "");
+      const story = m.story || m.story_ar || m.story_en || "لا يتوفر وصف حالياً.";
+      const cast3 = extractTop3Cast(m.cast_members);
+      const watchUrl = `watch.html?type=${entry.kind}&id=${m.id}`;
+
+      dotsEl.innerHTML += `<div class="dot ${idx === 0 ? 'active' : ''}" onclick="scrollToSlide(${idx})"></div>`;
+
+      return `
+        <section class="slide ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
+          ${backdrop ? `<img class="slide-bg" src="${esc(backdrop)}" alt="${esc(title)}" loading="lazy" />` : ""}
+          <div class="slide-overlay"></div>
+          <div class="slide-content">
+            <div class="brand-side">
+              <span class="order-pill">#${idx + 1} • ${isMovie ? "فيلم" : "مسلسل"}</span>
+              ${logo
+                ? `<img class="logo-img" src="${esc(logo)}" alt="${esc(title)}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><h2 class="title-text" style="display:none;">${esc(title)}</h2>`
+                : `<h2 class="title-text">${esc(title)}</h2>`
+              }
+              <div class="meta-row">
+                ${year ? `<span class="chip">📅 ${esc(year)}</span>` : ""}
+                ${rate ? `<span class="chip gold">⭐ ${esc(rate)}</span>` : ""}
+                ${m.quality ? `<span class="chip">🎞 ${esc(m.quality)}</span>` : ""}
+              </div>
+            </div>
+
+            <div class="info-card">
+              <p class="story">${esc(story)}</p>
+              ${cast3.length ? `<div class="cast-row">${cast3.map(n => `<span class="cast-tag">🎭 ${esc(n)}</span>`).join("")}</div>` : ""}
+              <a class="watch-btn" href="${watchUrl}">▶️ مشاهدة الآن</a>
+            </div>
+          </div>
+        </section>
+      `;
+    }).join("");
+
+    setupObserver();
+  }
+
+  function scrollToSlide(idx) {
+    const el = document.querySelector(`.slide[data-idx="${idx}"]`);
+    if (el) el.scrollIntoView({ behavior: "smooth" });
+  }
+
+  function setupObserver() {
+    const hint = document.getElementById("scrollHint");
+    const slides = document.querySelectorAll(".slide");
+    const dots = document.querySelectorAll(".dot");
+
+    if (totalSlides > 1) hint.style.display = "flex";
+
+    const obs = new IntersectionObserver((entries) => {
+      entries.forEach(en => {
+        if (en.isIntersecting) {
+          const idx = Number(en.target.dataset.idx);
+          slides.forEach((s, i) => s.classList.toggle("active", i === idx));
+          dots.forEach((d, i) => d.classList.toggle("active", i === idx));
+          hint.style.display = (idx < totalSlides - 1) ? "flex" : "none";
+        }
+      });
+    }, { threshold: 0.55 });
+
+    slides.forEach(s => obs.observe(s));
+  }
+
+  init();
+</script>
+</body>
+</html>

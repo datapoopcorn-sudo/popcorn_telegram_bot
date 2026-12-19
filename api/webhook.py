@@ -658,6 +658,9 @@ def main_menu_markup(chat_id: int = None) -> dict:
             {"text": "🎲 اقتراح عشوائي", "callback_data": "rnd_start"},
             {"text": "🔔 متابعاتي", "callback_data": "my_subs_0"},
         ],
+        [
+            {"text": "🗂 سلاسل الأفلام والمسلسلات", "callback_data": "franchises_0"},
+        ],
     ]
     if chat_id and is_admin(chat_id):
         rows.append([
@@ -892,6 +895,51 @@ def show_my_subscriptions(chat_id: int, page: int = 0, message_id: int = None):
         message_id=message_id,
     )
 
+
+def show_franchises_menu(chat_id: int, page: int = 0, message_id: int = None):
+    offset = max(0, page) * PAGE_SIZE
+    rows = sb_get(
+        f"/franchises?select=id,title&is_active=eq.true"
+        f"&order=sort_order.asc,id.desc&offset={offset}&limit={PAGE_SIZE + 1}"
+    )
+    has_more = len(rows) > PAGE_SIZE
+    chunk = rows[:PAGE_SIZE]
+
+    if not chunk and page == 0:
+        send_message(
+            chat_id,
+            "🗂 <b>سلاسل الأفلام والمسلسلات</b>\n\nلا توجد سلاسل مضافة حالياً.",
+            reply_markup={"inline_keyboard": [[{"text": "🔙 القائمة الرئيسية", "callback_data": "home"}]]},
+            message_id=message_id,
+        )
+        return
+
+    buttons = []
+    for f in chunk:
+        fid = f["id"]
+        title = (f.get("title") or "سلسلة").strip()
+        buttons.append([
+            {
+                "text": f"🎬 {title}",
+                "web_app": {"url": f"{WEBAPP_BASE_URL}/franchise.html?id={fid}"},
+            }
+        ])
+
+    nav = []
+    if page > 0:
+        nav.append({"text": "⬅️ السابق", "callback_data": f"franchises_{page - 1}"})
+    if has_more:
+        nav.append({"text": "التالي ➡️", "callback_data": f"franchises_{page + 1}"})
+    if nav:
+        buttons.append(nav)
+
+    buttons.append([{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}])
+    send_message(
+        chat_id,
+        f"🗂 <b>سلاسل الأفلام والمسلسلات</b> — صفحة <b>{page + 1}</b>\nاضغط على أي سلسلة لفتح التايم لاين التفاعلي:",
+        reply_markup={"inline_keyboard": buttons},
+        message_id=message_id,
+    )
 
 # ==========================================
 # عرض الكروت (الأساسي أولاً ثم TMDB، بدون ID)
@@ -1822,6 +1870,11 @@ def handle_update(update: dict):
                 rating_tier=rating_tier,
                 message_id=message_id,
             )
+
+        elif data.startswith("franchises_"):
+            answer_callback(cb_id)
+            pg = int(data.split("_")[1])
+            show_franchises_menu(chat_id, page=pg, message_id=message_id)
 
 def record_and_get_views(table_name: str, row_id: int, current_val=0) -> int:
     res = http_json_request(
