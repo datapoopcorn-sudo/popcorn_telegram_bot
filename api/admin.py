@@ -27,7 +27,7 @@ HEADERS_SB = {
 
 def http_req(method: str, url: str, payload=None, extra_headers: dict = None):
     if not url:
-        return None, 500
+        return None, 500, ""
     headers = {"User-Agent": "FasharAdmin/1.0"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -49,11 +49,10 @@ def http_req(method: str, url: str, payload=None, extra_headers: dict = None):
         except Exception:
             err_body = str(e)
         print(f"HTTP {method} {e.code} ({url}):", err_body)
-        return None, e.code, ""
+        return {"error": err_body}, e.code, ""
     except (URLError, Exception) as e:
         print(f"HTTP {method} Error ({url}):", e)
-        return None, 500, ""
-
+        return {"error": str(e)}, 500, ""
 
 def sb_count(table: str, filter_qs: str = "") -> int:
     q = f"?select=id&limit=1"
@@ -309,6 +308,141 @@ class handler(BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": "Unknown action"})
 
     def do_POST(self):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        ok, reason = check_auth(self.headers, qs)
+        if not ok:
+            self._send_json(401, {"ok": False, "error": reason})
+            return
+
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        action = (body.get("action") or "").strip()
+
+        def _normalize_fields(tbl: str, raw_fields: dict) -> dict:
+            cleaned = {k: v for k, v in raw_fields.items() if k != "id"}
+            int_cols = {
+                "franchises": {"sort_order"},
+                "franchise_items": {"franchise_id", "media_id", "sort_order"},
+            }.get(tbl, set())
+            for col in int_cols:
+                if col in cleaned and cleaned[col] is not None and cleaned[col] != "":
+                    try:
+                        cleaned[col] = int(cleaned[col])
+                    except (ValueError, TypeError):
+                        pass
+            return cleaned
+
+        if action == "update":
+            table = body.get("table")
+            row_id = int(body.get("id") or 0)
+            fields = body.get("fields") or {}
+            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not row_id or not isinstance(fields, dict):
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            payload = _normalize_fields(table, fields)
+            res, status, _ = http_req(
+                "PATCH",
+                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
+                payload=payload,
+                extra_headers=HEADERS_SB,
+            )
+            ok_res = status in (200, 204)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "create":
+            table = body.get("table")
+            fields = body.get("fields") or {}
+            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not isinstance(fields, dict):
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            payload = _normalize_fields(table, fields)
+            res, status, _ = http_req(
+                "POST",
+                f"{SUPABASE_REST}/{table}",
+                payload=payload,
+                extra_headers=HEADERS_SB,
+            )
+            ok_res = status in (200, 201)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "delete":
+            table = body.get("table")
+            row_id = int(body.get("id") or 0)
+            if table not in ("movies", "series", "episodes", "bot_subscriptions", "franchises", "franchise_items") or not row_id:
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            res, status, _ = http_req(
+                "DELETE",
+                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
+                extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+            )
+            ok_res = status in (200, 204)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "broadcast":
+            text = (body.get("text") or "").strip()
+            target = (body.get("target") or "all").strip()
+            limit = min(500, max(1, int(body.get("limit") or 200)))
+            result = send_broadcast(text=text, target=target, limit=limit)
+            self._send_json(200, {"ok": True, "result": result})
+
+        else:
+            self._send_json(400, {"ok": False, "error": "Unknown action"})
+
+        def _normalize_fields(tbl: str, raw_fields: dict) -> dict:
+            cleaned = {k: v for k, v in raw_fields.items() if k != "id"}
+            int_cols = {
+                "franchises": {"sort_order"},
+                "franchise_items": {"franchise_id", "media_id", "sort_order"},
+            }.get(tbl, set())
+            for col in int_cols:
+                if col in cleaned and cleaned[col] is not None and cleaned[col] != "":
+                    try:
+                        cleaned[col] = int(cleaned[col])
+                    except (ValueError, TypeError):
+                        pass
+            return cleaned
+
+        if action == "update":
+            table = body.get("table")
+            row_id = int(body.get("id") or 0)
+            fields = body.get("fields") or {}
+            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not row_id or not isinstance(fields, dict):
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            payload = _normalize_fields(table, fields)
+            res, status, _ = http_req(
+                "PATCH",
+                f"{SUPABASE_REST}/{table}?id=eq.{row_id}",
+                payload=payload,
+                extra_headers=HEADERS_SB,
+            )
+            ok = status in (200, 204)
+            self._send_json(200 if ok else status, {"ok": ok, "status": status, "result": res})
+
+        elif action == "create":
+            table = body.get("table")
+            fields = body.get("fields") or {}
+            if table not in ("movies", "series", "episodes", "franchises", "franchise_items") or not isinstance(fields, dict):
+                self._send_json(400, {"ok": False, "error": "Invalid parameters"})
+                return
+            payload = _normalize_fields(table, fields)
+            res, status, _ = http_req(
+                "POST",
+                f"{SUPABASE_REST}/{table}",
+                payload=payload,
+                extra_headers=HEADERS_SB,
+            )
+            ok = status in (200, 201)
+            self._send_json(200 if ok else status, {"ok": ok, "status": status, "result": res})
+
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         ok, reason = check_auth(self.headers, qs)
