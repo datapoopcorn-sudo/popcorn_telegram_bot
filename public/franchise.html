@@ -313,16 +313,68 @@
       font-size: 16px;
       color: var(--muted);
     }
+    .hide-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #e2e8f0;
+      padding: 9px 14px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.22s ease, transform 0.22s ease;
+    }
+    .hide-btn:hover { background: rgba(255, 255, 255, 0.15); transform: translateY(-1px); }
+
+    .slide .order-pill,
+    .slide .meta-row,
+    .slide .info-card,
+    .slide .title-text {
+      transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  filter 0.42s ease;
+    }
+
+    .slide.details-hidden .slide-overlay {
+      background: linear-gradient(
+        to top,
+        rgba(7, 9, 14, 0.55) 0%,
+        rgba(7, 9, 14, 0.12) 45%,
+        rgba(7, 9, 14, 0.18) 100%
+      );
+    }
+
+    .slide.details-hidden .order-pill,
+    .slide.details-hidden .meta-row,
+    .slide.details-hidden .info-card,
+    .slide.details-hidden .title-text {
+      opacity: 0;
+      transform: translateY(22px) scale(0.97);
+      pointer-events: none;
+      filter: blur(4px);
+    }
+
+    body.clean-mode .timeline-dots,
+    body.clean-mode .scroll-hint,
+    body.clean-mode .info-fab {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
   </style>
 </head>
 <body>
 
 <button id="infoFab" class="info-fab" onclick="openNote()">!</button>
 <div id="timelineDots" class="timeline-dots"></div>
-<div id="scrollHint" class="scroll-hint">⬇️ اسحب للأسفل للمتابعة في السلسلة</div>
+<div id="scrollHint" class="scroll-hint"> اسحب للأسفل </div>
 
 <div id="timeline" class="timeline-container">
-  <div class="loading">🍿 جاري تحميل خريطة السلسلة...</div>
+  <div class="loading"> جاري تحميل خريطة السلسلة...</div>
 </div>
 
 <div id="noteModal" class="modal-bg" onclick="if(event.target===this)closeNote()">
@@ -442,7 +494,7 @@
                 : `<h2 class="title-text">${esc(title)}</h2>`
               }
               <div class="meta-row">
-                ${year ? `<span class="chip">📅 ${esc(year)}</span>` : ""}
+                ${year ? `<span class="chip"> ${esc(year)}</span>` : ""}
                 ${rate ? `<span class="chip gold">⭐ ${esc(rate)}</span>` : ""}
                 ${m.quality ? `<span class="chip">🎞 ${esc(m.quality)}</span>` : ""}
               </div>
@@ -450,8 +502,9 @@
 
             <div class="info-card">
               <p class="story">${esc(story)}</p>
-              ${cast3.length ? `<div class="cast-row">${cast3.map(n => `<span class="cast-tag">🎭 ${esc(n)}</span>`).join("")}</div>` : ""}
-              <a class="watch-btn" href="${watchUrl}">▶️ مشاهدة الآن</a>
+              ${cast3.length ? `<div class="cast-row">${cast3.map(n => `<span class="cast-tag"> ${esc(n)}</span>`).join("")}</div>` : ""}
+              <a class="watch-btn" href="${watchUrl}"> مشاهدة الآن</a>
+              <button type="button" class="hide-btn" onclick="toggleSlideDetails(${idx}, event)"> إخفاء التفاصيل</button>
             </div>
           </div>
         </section>
