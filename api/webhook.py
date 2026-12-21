@@ -23,6 +23,7 @@ WEBAPP_BASE_URL = os.environ.get(
 ).rstrip("/")
 
 ADMIN_CHAT_ID = os.environ.get("ADMIN_CHAT_ID", "").strip()
+NEWS_CHANNEL_ID = os.environ.get("NEWS_CHANNEL_ID", "").strip()
 
 NEWS_CHANNEL_URL = os.environ.get("NEWS_CHANNEL_URL", "").strip()
 SUPPORT_USERNAME = "itsEL3OMDA"
@@ -1905,6 +1906,80 @@ def handle_update(update: dict):
                 },
                 message_id=message_id,
             )
+
+        elif data.startswith("pub_yes_") or data.startswith("pub_no_"):
+            if not is_admin(chat_id):
+                answer_callback(cb_id, "غير مصرح لك بهذا الإجراء")
+                return
+
+            post_id = int(data.split("_")[2])
+            rows = sb_get(f"/pending_posts?id=eq.{post_id}&limit=1")
+            if not rows:
+                answer_callback(cb_id, "المنشور غير موجود")
+                clear_message_markup(chat_id, message_id)
+                return
+
+            post = rows[0]
+            if post.get("status") != "pending":
+                answer_callback(cb_id, f"تمت مراجعة هذا المنشور مسبقاً ({post.get('status')})")
+                clear_message_markup(chat_id, message_id)
+                return
+
+            if data.startswith("pub_no_"):
+                http_json_request(
+                    "PATCH",
+                    f"{SUPABASE_REST}/pending_posts?id=eq.{post_id}",
+                    payload={"status": "rejected", "reviewed_at": "now()"},
+                    extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+                )
+                clear_message_markup(chat_id, message_id)
+                answer_callback(cb_id, "تم رفض المنشور ❌")
+                send_message(chat_id, f"❌ تم رفض المنشور رقم <b>#{post_id}</b>.", delete_prev=False)
+                return
+
+            # الموافقة والنشر في القناة
+            if not NEWS_CHANNEL_ID:
+                answer_callback(cb_id, "لم يتم ضبط NEWS_CHANNEL_ID في Vercel")
+                return
+
+            text_to_send = post.get("content") or ""
+            img_url = (post.get("image_url") or "").strip()
+
+            if img_url.startswith(("http://", "https://")):
+                pub_res = tg_post(
+                    "sendPhoto",
+                    {
+                        "chat_id": NEWS_CHANNEL_ID,
+                        "photo": img_url,
+                        "caption": text_to_send[:1015],
+                        "parse_mode": "HTML",
+                    },
+                )
+            else:
+                pub_res = tg_post(
+                    "sendMessage",
+                    {
+                        "chat_id": NEWS_CHANNEL_ID,
+                        "text": text_to_send[:4000],
+                        "parse_mode": "HTML",
+                        "disable_web_page_preview": False,
+                    },
+                )
+
+            if pub_res and pub_res.get("ok"):
+                http_json_request(
+                    "PATCH",
+                    f"{SUPABASE_REST}/pending_posts?id=eq.{post_id}",
+                    payload={"status": "published", "reviewed_at": "now()"},
+                    extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+                )
+                clear_message_markup(chat_id, message_id)
+                answer_callback(cb_id, "تم النشر في القناة بنجاح ✅")
+                send_message(chat_id, f"✅ تم نشر المنشور رقم <b>#{post_id}</b> في القناة.", delete_prev=False)
+            else:
+                answer_callback(cb_id, "فشل النشر! تأكد إن البوت أدمن في القناة")
+
+                
 
 def record_and_get_views(table_name: str, row_id: int, current_val=0) -> int:
     res = http_json_request(
