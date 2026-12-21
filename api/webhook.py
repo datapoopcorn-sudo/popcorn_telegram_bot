@@ -24,6 +24,16 @@ WEBAPP_BASE_URL = os.environ.get(
 
 ADMIN_CHAT_ID = os.environ.get("ADMIN_CHAT_ID", "").strip()
 
+NEWS_CHANNEL_URL = os.environ.get("NEWS_CHANNEL_URL", "").strip()
+SUPPORT_USERNAME = "itsEL3OMDA"
+
+DISCLAIMER_TEXT = (
+    "⚠️ <b>إخلاء مسؤولية</b>\n\n"
+    "هذا البوت مجرد أداة بحث وفهرسة لمعلومات وروابط متاحة للعامة، ولا يرفع أو يستضيف أي محتوى بنفسه.\n"
+    "بصفتي مسلماً، أبرئ ذمتي أمام الله من أي استخدام خاطئ أو مشاهدة لمحتوى غير مناسب أو محرّم، "
+    "وتقع المسؤولية الكاملة على عاتق كل مستخدم فيما يختار مشاهدته أو تحميله."
+)
+
 
 def is_admin(chat_id: int) -> bool:
     if not ADMIN_CHAT_ID or not chat_id:
@@ -660,6 +670,13 @@ def main_menu_markup(chat_id: int = None) -> dict:
         ],
         [
             {"text": "🗂 سلاسل الأفلام والمسلسلات", "callback_data": "franchises_0"},
+        ],
+        [
+            {"text": "📢 قناة فشار للأخبار", "url": NEWS_CHANNEL_URL or "https://t.me/"},
+        ],
+        [
+            {"text": "⚠️ إخلاء مسؤولية", "callback_data": "disclaimer"},
+            {"text": "💬 الدعم الفني", "url": f"https://t.me/{SUPPORT_USERNAME}"},
         ],
     ]
     if chat_id and is_admin(chat_id):
@@ -1875,6 +1892,19 @@ def handle_update(update: dict):
             answer_callback(cb_id)
             pg = int(data.split("_")[1])
             show_franchises_menu(chat_id, page=pg, message_id=message_id)
+
+        elif data == "disclaimer":
+            answer_callback(cb_id)
+            send_message(
+                chat_id,
+                DISCLAIMER_TEXT,
+                reply_markup={
+                    "inline_keyboard": [
+                        [{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}]
+                    ]
+                },
+                message_id=message_id,
+            )
 
 def record_and_get_views(table_name: str, row_id: int, current_val=0) -> int:
     res = http_json_request(
