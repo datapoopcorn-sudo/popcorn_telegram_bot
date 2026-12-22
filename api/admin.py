@@ -38,6 +38,42 @@ HEADERS_DRAMA = {
     "Prefer": "return=representation",
 }
 
+def drama_admin_get(path: str):
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return []
+    data, status, _ = http_req("GET", f"{DRAMA_REST}{path}", extra_headers=HEADERS_DRAMA)
+    return data if status == 200 and isinstance(data, list) else []
+
+
+def drama_admin_post(path: str, payload: dict):
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return None, 500
+    data, status, _ = http_req("POST", f"{DRAMA_REST}{path}", payload=payload, extra_headers=HEADERS_DRAMA)
+    return data, status
+
+
+def drama_admin_patch(path: str, payload: dict):
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return None, 500
+    data, status, _ = http_req(
+        "PATCH",
+        f"{DRAMA_REST}{path}",
+        payload=payload,
+        extra_headers={**HEADERS_DRAMA, "Prefer": "return=minimal"},
+    )
+    return data, status
+
+
+def drama_admin_delete(path: str):
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return None, 500
+    data, status, _ = http_req(
+        "DELETE",
+        f"{DRAMA_REST}{path}",
+        extra_headers={**HEADERS_DRAMA, "Prefer": "return=minimal"},
+    )
+    return data, status
+
 def http_req(method: str, url: str, payload=None, extra_headers: dict = None):
     if not url:
         return {"error": "Missing URL"}, 500, ""
@@ -328,6 +364,22 @@ class handler(BaseHTTPRequestHandler):
                 enriched.append({**it, "title": title, "year": yr})
             self._send_json(200, {"ok": True, "rows": enriched})
 
+        elif action == "drama_series_list":
+            unassigned = (qs.get("unassigned", ["0"])[0] or "0") == "1"
+            q = (qs.get("q", [""])[0] or "").strip()
+            path = "/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,country&order=id.desc&limit=100"
+            if unassigned:
+                path += "&or=(section_type.is.null,section_type.eq.)"
+            if q:
+                enc = quote(f"*{q}*")
+                path += f"&or=(title_en.ilike.{enc},parsed_title.ilike.{enc},title_ar.ilike.{enc})"
+            self._send_json(200, {"ok": True, "items": drama_admin_get(path)})
+
+        elif action == "drama_franchises":
+            frs = drama_admin_get("/series_franchises?select=*&order=sort_order.asc,id.desc")
+            items = drama_admin_get("/series_franchise_items?select=*&order=sort_order.asc,id.asc")
+            self._send_json(200, {"ok": True, "franchises": frs, "items": items})
+        
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
 
@@ -435,5 +487,61 @@ class handler(BaseHTTPRequestHandler):
             result = send_broadcast(text=text, target=target, limit=limit)
             self._send_json(200, {"ok": True, "result": result})
 
+        elif action == "drama_set_section":
+            sid = int(body.get("series_id") or 0)
+            sec = (body.get("section_type") or "").strip().lower()
+            if not sid or sec not in ("ar", "hi", "tr", ""):
+                self._send_json(400, {"ok": False, "error": "invalid parameters"})
+                return
+            res, status = drama_admin_patch(f"/series?id=eq.{sid}", {"section_type": sec or None})
+            ok_res = status in (200, 204)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "drama_franchise_create":
+            title = (body.get("title") or "").strip()
+            if not title:
+                self._send_json(400, {"ok": False, "error": "title required"})
+                return
+            res, status = drama_admin_post(
+                "/series_franchises",
+                {
+                    "title": title,
+                    "note": (body.get("note") or "").strip() or None,
+                    "sort_order": int(body.get("sort_order") or 0),
+                    "is_active": True,
+                },
+            )
+            ok_res = status in (200, 201)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "drama_franchise_add_item":
+            fid = int(body.get("franchise_id") or 0)
+            sid = int(body.get("series_id") or 0)
+            if not fid or not sid:
+                self._send_json(400, {"ok": False, "error": "franchise_id and series_id required"})
+                return
+            lang_variant = (body.get("lang_variant") or "").strip() or None
+            sort_order = int(body.get("sort_order") or 0)
+            res, status = drama_admin_post(
+                "/series_franchise_items",
+                {
+                    "franchise_id": fid,
+                    "series_id": sid,
+                    "lang_variant": lang_variant,
+                    "sort_order": sort_order,
+                },
+            )
+            ok_res = status in (200, 201)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "drama_franchise_delete_item":
+            item_id = int(body.get("id") or 0)
+            if not item_id:
+                self._send_json(400, {"ok": False, "error": "id required"})
+                return
+            res, status = drama_admin_delete(f"/series_franchise_items?id=eq.{item_id}")
+            ok_res = status in (200, 204)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+        
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
