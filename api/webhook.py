@@ -50,6 +50,20 @@ HEADERS_SB = {
     "Prefer": "return=representation",
 }
 
+DRAMA_PROJECT_ID = os.environ.get("DRAMA_PROJECT_ID", "ezbryqcjdxtrdldzicdr").strip()
+DRAMA_API_KEY = os.environ.get(
+    "DRAMA_API_KEY",
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6YnJ5cWNqZHh0cmRsZHppY2RyIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5Nzg1MDI1MywiZXhwIjoyMTEzNDI2MjUzfQ.Goq-y4tXOUvL7uUICDv8cvSv333FZfOoiSFoCcV9hHs",
+).strip()
+DRAMA_REST = f"https://{DRAMA_PROJECT_ID}.supabase.co/rest/v1" if DRAMA_PROJECT_ID else ""
+
+HEADERS_DRAMA = {
+    "apikey": DRAMA_API_KEY,
+    "Authorization": f"Bearer {DRAMA_API_KEY}",
+    "Content-Type": "application/json",
+    "Prefer": "return=representation",
+}
+
 PAGE_SIZE = 6
 MEMORY_MODES = {}
 
