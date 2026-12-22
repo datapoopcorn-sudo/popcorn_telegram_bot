@@ -153,6 +153,7 @@
     <button class="tab" data-tab="series" onclick="switchTab('series')">📺 المسلسلات والحلقات</button>
     <button class="tab" data-tab="users" onclick="switchTab('users')">👥 المستخدمون والمتابعات</button>
     <button class="tab" data-tab="franchises" onclick="switchTab('franchises')">🗂 السلاسل</button>
+    <button class="tab" data-tab="drama" onclick="switchTab('drama')">📺 مسلسلات (عربي/هندي/تركي)</button>
     <button class="tab" data-tab="broadcast" onclick="switchTab('broadcast')">📢 البث والإشعارات</button>
   </div>
 
@@ -277,6 +278,29 @@
       <div class="table-wrap"><table id="frItemsTbl"></table></div>
     </div>
   </section>
+
+  <section id="tab-drama" class="hidden">
+  <div class="panel">
+    <h3>تصنيف المسلسلات الجديدة (غير المصنفة أو الكل)</h3>
+    <div class="toolbar">
+      <input type="text" id="dramaSearchInput" placeholder="ابحث عن مسلسل..." onkeydown="if(event.key==='Enter')loadDramaSeries(dramaUnassignedOnly)" />
+      <button class="btn" onclick="loadDramaSeries(true)">غير المصنفة فقط</button>
+      <button class="btn" onclick="loadDramaSeries(false)">الكل</button>
+    </div>
+    <div id="dramaSeriesList"></div>
+  </div>
+
+  <div class="panel">
+    <h3>سلاسل المسلسلات (Franchises)</h3>
+    <div class="toolbar">
+      <input type="text" id="frTitleInput" placeholder="اسم السلسلة" />
+      <input type="text" id="frNoteInput" placeholder="ملاحظة (اختياري)" />
+      <button class="btn btn-primary" onclick="createDramaFranchise()">إضافة سلسلة</button>
+    </div>
+    <div id="dramaFranchisesList"></div>
+  </div>
+</section>
+  
 </div>
 
 <!-- Modal تعديل / إضافة -->
@@ -366,6 +390,126 @@
     return r.json();
   }
 
+  let dramaUnassignedOnly = true;
+
+async function loadDramaSeries(unassignedOnly = true) {
+  dramaUnassignedOnly = unassignedOnly;
+  const q = encodeURIComponent(document.getElementById("dramaSearchInput")?.value.trim() || "");
+  const res = await apiGet(`action=drama_series_list&unassigned=${unassignedOnly ? 1 : 0}&q=${q}`);
+  const box = document.getElementById("dramaSeriesList");
+  if (!res.ok) {
+    box.innerHTML = "تعذر التحميل";
+    return;
+  }
+  const items = res.items || [];
+  box.innerHTML = items.map(s => `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;">
+      <div><b>#${s.id}</b> ${esc(s.title_en || s.parsed_title || "")} <small style="color:var(--muted);">(${esc(s.release_year || "-")})</small></div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="setDramaSection(${s.id}, 'ar')">🇸🇦 عربي</button>
+        <button class="btn btn-sm" onclick="setDramaSection(${s.id}, 'hi')">🇮🇳 هندي</button>
+        <button class="btn btn-sm" onclick="setDramaSection(${s.id}, 'tr')">🇹🇷 تركي</button>
+        <span class="badge b-info">الحالي: ${esc(s.section_type || "غير محدد")}</span>
+      </div>
+    </div>
+  `).join("") || '<p style="color:var(--muted);">لا توجد نتائج</p>';
+}
+
+async function setDramaSection(seriesId, sectionType) {
+  const res = await apiPost({
+    action: "drama_set_section",
+    series_id: seriesId,
+    section_type: sectionType,
+  });
+  if (res.ok) {
+    toast("تم تحديث القسم ✅");
+    loadDramaSeries(dramaUnassignedOnly);
+  } else {
+    toast("فشل تحديث القسم ❌");
+  }
+}
+
+async function loadDramaFranchises() {
+  const res = await apiGet("action=drama_franchises");
+  const box = document.getElementById("dramaFranchisesList");
+  if (!res.ok) return;
+
+  const itemsByFr = {};
+  (res.items || []).forEach(it => {
+    itemsByFr[it.franchise_id] = itemsByFr[it.franchise_id] || [];
+    itemsByFr[it.franchise_id].push(it);
+  });
+
+  box.innerHTML = (res.franchises || []).map(f => `
+    <div style="border:1px solid var(--border);padding:12px;margin-bottom:10px;border-radius:12px;background:var(--card-2);">
+      <b>#${f.id} — ${esc(f.title)}</b>
+      <div class="toolbar" style="margin-top:8px;">
+        <input id="fr_sid_${f.id}" type="number" placeholder="series_id" style="width:120px;" />
+        <select id="fr_lang_${f.id}">
+          <option value="">الكل</option>
+          <option value="مترجم">مترجم</option>
+          <option value="مدبلج">مدبلج</option>
+        </select>
+        <input id="fr_ord_${f.id}" type="number" placeholder="ترتيب" value="0" style="width:90px;" />
+        <button class="btn btn-sm btn-primary" onclick="addDramaFranchiseItem(${f.id})">ربط مسلسل</button>
+      </div>
+      <ul style="margin:6px 0 0 0;padding-right:18px;">
+        ${(itemsByFr[f.id] || []).map(it => `
+          <li style="margin-bottom:4px;">
+            مسلسل #${it.series_id} — نسخة: <b>${esc(it.lang_variant || "الكل")}</b> (ترتيب ${it.sort_order})
+            <button class="btn btn-sm btn-danger" onclick="deleteDramaFranchiseItem(${it.id})">حذف</button>
+          </li>
+        `).join("")}
+      </ul>
+    </div>
+  `).join("") || '<p style="color:var(--muted);">لا توجد سلاسل مسلسلات</p>';
+}
+
+async function createDramaFranchise() {
+  const title = document.getElementById("frTitleInput").value.trim();
+  const note = document.getElementById("frNoteInput").value.trim();
+  if (!title) return toast("اكتب اسم السلسلة أولاً");
+  const res = await apiPost({ action: "drama_franchise_create", title, note });
+  if (res.ok) {
+    document.getElementById("frTitleInput").value = "";
+    document.getElementById("frNoteInput").value = "";
+    toast("تمت إضافة السلسلة ✅");
+    loadDramaFranchises();
+  } else {
+    toast("فشل إضافة السلسلة ❌");
+  }
+}
+
+async function addDramaFranchiseItem(franchiseId) {
+  const series_id = document.getElementById(`fr_sid_${franchiseId}`).value;
+  const lang_variant = document.getElementById(`fr_lang_${franchiseId}`).value;
+  const sort_order = document.getElementById(`fr_ord_${franchiseId}`).value;
+  if (!series_id) return toast("أدخل series_id");
+  const res = await apiPost({
+    action: "drama_franchise_add_item",
+    franchise_id: franchiseId,
+    series_id,
+    lang_variant,
+    sort_order,
+  });
+  if (res.ok) {
+    toast("تم الربط ✅");
+    loadDramaFranchises();
+  } else {
+    toast("فشل الربط ❌");
+  }
+}
+
+async function deleteDramaFranchiseItem(id) {
+  const res = await apiPost({ action: "drama_franchise_delete_item", id });
+  if (res.ok) {
+    toast("تم الحذف ✅");
+    loadDramaFranchises();
+  } else {
+    toast("فشل الحذف ❌");
+  }
+}
+
   async function doLogin() {
     const k = document.getElementById("adminKeyInput").value.trim();
     if (!k) return;
@@ -406,6 +550,10 @@
     else if (currentTab === "series") loadSeries(0);
     else if (currentTab === "users") loadUsersAndSubs();
     else if (currentTab === "franchises") loadFranchises();
+    else if (currentTab === "drama") {
+      loadDramaSeries(true);
+      loadDramaFranchises();
+    }
   }
 
   let activeFranchiseId = null;
