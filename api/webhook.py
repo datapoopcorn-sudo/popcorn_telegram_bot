@@ -67,6 +67,8 @@ HEADERS_DRAMA = {
 PAGE_SIZE = 6
 MEMORY_MODES = {}
 
+DRAMA_SEARCH_STATE = {}  # {chat_id: {"section": "all|ar|hi|tr", "lang": "all|مترجم|مدبلج"}}
+
 GENRE_CATEGORIES = [
     ("Action", "أكشن"),
     ("Comedy", "كوميدي"),
@@ -528,6 +530,355 @@ def get_user_subscriptions(chat_id: int) -> list:
     )
     return rows if isinstance(rows, list) else []
 
+def drama_get(path: str) -> list:
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return []
+    res = http_json_request("GET", f"{DRAMA_REST}{path}", extra_headers=HEADERS_DRAMA)
+    return res if isinstance(res, list) else []
+
+
+def drama_post(path: str, payload: dict):
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return None
+    return http_json_request("POST", f"{DRAMA_REST}{path}", payload=payload, extra_headers=HEADERS_DRAMA)
+
+
+def drama_patch(path: str, payload: dict):
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return None
+    return http_json_request(
+        "PATCH",
+        f"{DRAMA_REST}{path}",
+        payload=payload,
+        extra_headers={**HEADERS_DRAMA, "Prefer": "return=minimal"},
+    )
+
+
+def drama_delete(path: str):
+    if not DRAMA_REST or not DRAMA_API_KEY:
+        return None
+    return http_json_request(
+        "DELETE",
+        f"{DRAMA_REST}{path}",
+        extra_headers={**HEADERS_DRAMA, "Prefer": "return=minimal"},
+    )
+
+
+def set_drama_state(chat_id: int, section: str = None, lang: str = None):
+    cur = DRAMA_SEARCH_STATE.get(chat_id, {"section": "all", "lang": "all"})
+    if section is not None:
+        cur["section"] = section
+    if lang is not None:
+        cur["lang"] = lang
+    DRAMA_SEARCH_STATE[chat_id] = cur
+
+
+def get_drama_state(chat_id: int) -> dict:
+    return DRAMA_SEARCH_STATE.get(chat_id, {"section": "all", "lang": "all"})
+
+
+def normalize_ep_lang(raw_lang: str) -> str:
+    val = (raw_lang or "").strip().lower()
+    if "مدبلج" in val or "dub" in val:
+        return "مدبلج"
+    if "مترجم" in val or "sub" in val or "ترجم" in val:
+        return "مترجم"
+    return (raw_lang or "عربي").strip()
+
+
+def is_drama_subscribed(chat_id: int, series_id: int, lang_variant: str = "الكل") -> bool:
+    lv = quote(lang_variant or "الكل")
+    rows = drama_get(
+        f"/drama_subscriptions?select=id&chat_id=eq.{int(chat_id)}"
+        f"&series_id=eq.{int(series_id)}&lang_variant=eq.{lv}&limit=1"
+    )
+    return bool(rows)
+
+
+def toggle_drama_subscription(chat_id: int, series_id: int, lang_variant: str = "الكل", last_ep: str = "") -> bool:
+    lv = (lang_variant or "الكل").strip()
+    lv_q = quote(lv)
+    existing = drama_get(
+        f"/drama_subscriptions?select=id&chat_id=eq.{int(chat_id)}"
+        f"&series_id=eq.{int(series_id)}&lang_variant=eq.{lv_q}&limit=1"
+    )
+    if existing:
+        drama_delete(
+            f"/drama_subscriptions?chat_id=eq.{int(chat_id)}"
+            f"&series_id=eq.{int(series_id)}&lang_variant=eq.{lv_q}"
+        )
+        return False
+
+    res = drama_post(
+        "/drama_subscriptions?on_conflict=chat_id,series_id,lang_variant",
+        {
+            "chat_id": int(chat_id),
+            "series_id": int(series_id),
+            "lang_variant": lv,
+            "last_known_ep": last_ep,
+        },
+    )
+    return res is not None
+
+
+DRAMA_SECTIONS = [
+    ("ar", "🇸🇦 عربي"),
+    ("hi", "🇮🇳 هندي"),
+    ("tr", "🇹🇷 تركي"),
+]
+
+
+def _section_filter_qs(section: str) -> str:
+    s = (section or "all").lower()
+    if s == "ar":
+        return "&or=(section_type.eq.ar,section_type.eq.arabic,country.in.(EG,SA,AE,SY,LB,KW,IQ,MA,TN,DZ))"
+    if s == "hi":
+        return "&or=(section_type.eq.hi,section_type.eq.hindi,country.eq.IN)"
+    if s == "tr":
+        return "&or=(section_type.eq.tr,section_type.eq.turkish,country.eq.TR)"
+    return ""
+
+
+def show_drama_hub(chat_id: int, message_id: int = None):
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {"text": "🇸🇦 عربي", "callback_data": "drm_sec_ar"},
+                {"text": "🇮🇳 هندي", "callback_data": "drm_sec_hi"},
+                {"text": "🇹🇷 تركي", "callback_data": "drm_sec_tr"},
+            ],
+            [
+                {"text": "🗂 سلاسل المسلسلات", "callback_data": "drm_fr_0"},
+                {"text": "🔔 متابعات المسلسلات", "callback_data": "drm_subs_0"},
+            ],
+            [
+                {"text": "🔎 بحث في كل المسلسلات", "callback_data": "drm_mode_all_all"},
+            ],
+            [
+                {"text": "🔙 القائمة الرئيسية", "callback_data": "home"},
+            ],
+        ]
+    }
+    send_message(
+        chat_id,
+        "📺 <b>قسم المسلسلات (عربي • هندي • تركي)</b>\n\n"
+        "اختر القسم، ثم حدد النسخة (<b>مترجم</b> أو <b>مدبلج</b>) للبحث أو التصفح أو المتابعة.",
+        reply_markup=keyboard,
+        message_id=message_id,
+    )
+
+
+def show_drama_section_menu(chat_id: int, section: str, message_id: int = None):
+    set_drama_state(chat_id, section=section, lang="all")
+    sec_label = dict(DRAMA_SECTIONS).get(section, "المسلسلات")
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {"text": "🆕 أحدث الحلقات", "callback_data": f"drm_list_{section}_all_0"},
+            ],
+            [
+                {"text": "🔤 مترجم (بحث/تصفح)", "callback_data": f"drm_list_{section}_sub_0"},
+                {"text": "🎙 مدبلج (بحث/تصفح)", "callback_data": f"drm_list_{section}_dub_0"},
+            ],
+            [
+                {"text": "🔎 تفعيل البحث: مترجم", "callback_data": f"drm_mode_{section}_sub"},
+                {"text": "🔎 تفعيل البحث: مدبلج", "callback_data": f"drm_mode_{section}_dub"},
+            ],
+            [
+                {"text": "🔙 رجوع للأقسام", "callback_data": "drm_hub"},
+            ],
+        ]
+    }
+    send_message(
+        chat_id,
+        f"📺 <b>{sec_label}</b>\nاختر التصفح أو فعّل وضع البحث للنسخة المطلوبة:",
+        reply_markup=keyboard,
+        message_id=message_id,
+    )
+
+
+def _lang_code_to_ar(code: str) -> str:
+    return {"sub": "مترجم", "dub": "مدبلج"}.get((code or "").lower(), "الكل")
+
+
+def _get_series_variants(series_id: int) -> list[str]:
+    eps = drama_get(f"/episodes?select=language&series_id=eq.{int(series_id)}&limit=200")
+    found = []
+    for e in eps:
+        lbl = normalize_ep_lang(e.get("language"))
+        if lbl in ("مترجم", "مدبلج") and lbl not in found:
+            found.append(lbl)
+    return found
+
+
+def fetch_drama_list(section: str, lang_code: str, page: int = 0, limit: int = PAGE_SIZE) -> tuple[list, bool]:
+    offset = max(0, page) * limit
+    sec_qs = _section_filter_qs(section)
+    target_lang = _lang_code_to_ar(lang_code)
+
+    if target_lang in ("مترجم", "مدبلج"):
+        ep_rows = drama_get(
+            f"/episodes?select=series_id,language,season_number,episode_number,id"
+            f"&language=ilike.{quote(f'*{target_lang}*')}&order=id.desc&limit=400"
+        )
+        seen_sids = []
+        for ep in ep_rows:
+            sid = ep.get("series_id")
+            if sid and sid not in seen_sids:
+                seen_sids.append(sid)
+        if not seen_sids:
+            return [], False
+        id_list = ",".join(str(int(x)) for x in seen_sids[:120])
+        rows = drama_get(
+            f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
+            f"&id=in.({id_list}){sec_qs}&limit=200"
+        )
+        row_map = {int(r["id"]): r for r in rows}
+        ordered = [row_map[sid] for sid in seen_sids if int(sid) in row_map]
+        page_rows = ordered[offset : offset + limit]
+        has_more = (offset + limit) < len(ordered)
+        return [{"series": r, "lang": target_lang} for r in page_rows], has_more
+
+    rows = drama_get(
+        f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
+        f"?{sec_qs[1:] if sec_qs else ''}&order=id.desc&offset={offset}&limit={limit + 1}".replace("??", "?")
+    )
+    has_more = len(rows) > limit
+    return [{"series": r, "lang": "الكل"} for r in rows[:limit]], has_more
+
+
+def run_drama_search(chat_id: int, query: str, section: str = "all", lang_code: str = "all", page: int = 0, message_id: int = None):
+    tokens = build_ilike_tokens(query)
+    sec_qs = _section_filter_qs(section)
+    target_lang = _lang_code_to_ar(lang_code)
+
+    seen_ids = set()
+    rows = []
+    for tok in tokens:
+        q = quote(f"*{tok}*")
+        found = drama_get(
+            f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
+            f"&or=(title_en.ilike.{q},parsed_title.ilike.{q},title_ar.ilike.{q}){sec_qs}&order=id.desc&limit=30"
+        )
+        for r in found:
+            if r["id"] not in seen_ids:
+                seen_ids.add(r["id"])
+                rows.append(r)
+
+    # بناء عناصر منفصلة للمترجم والمدبلج لو نفس المسلسل له نسختان
+    entries = []
+    for r in rows:
+        sid = int(r["id"])
+        variants = _get_series_variants(sid)
+        if target_lang in ("مترجم", "مدبلج"):
+            if target_lang in variants or not variants:
+                entries.append({"series": r, "lang": target_lang})
+        else:
+            if len(variants) > 1:
+                for v in variants:
+                    entries.append({"series": r, "lang": v})
+            else:
+                entries.append({"series": r, "lang": variants[0] if variants else "الكل"})
+
+    if not entries:
+        send_message(
+            chat_id,
+            f"😕 لم أجد مسلسلات مطابقة لـ <b>{esc(query)}</b>.",
+            reply_markup={"inline_keyboard": [[{"text": "🔙 قسم المسلسلات", "callback_data": "drm_hub"}]]},
+            message_id=message_id,
+        )
+        return
+
+    start = page * PAGE_SIZE
+    page_entries = entries[start : start + PAGE_SIZE]
+    has_more = (start + PAGE_SIZE) < len(entries)
+
+    buttons = []
+    for en in page_entries:
+        r = en["series"]
+        lv = en["lang"]
+        title = pick_english_title(r, kind="series")
+        yr = str(r.get("release_year") or "")[:4]
+        tag = f" [{lv}]" if lv in ("مترجم", "مدبلج") else ""
+        label = f"📺 {title}{tag}" + (f" ({yr})" if yr else "")
+        if len(label) > 62:
+            label = label[:59] + "..."
+        lang_param = "dub" if lv == "مدبلج" else ("sub" if lv == "مترجم" else "all")
+        buttons.append([{"text": label, "callback_data": f"drm_card_{r['id']}_{lang_param}"}])
+
+    nav = []
+    enc_q = quote(query[:35])
+    if page > 0:
+        nav.append({"text": "⬅️ السابق", "callback_data": f"drm_srch_{section}_{lang_code}_{page - 1}_{enc_q}"})
+    if has_more:
+        nav.append({"text": "التالي ➡️", "callback_data": f"drm_srch_{section}_{lang_code}_{page + 1}_{enc_q}"})
+    if nav:
+        buttons.append(nav)
+
+    buttons.append([{"text": "🔙 قسم المسلسلات", "callback_data": "drm_hub"}])
+    send_message(
+        chat_id,
+        f"🔎 نتائج المسلسلات عن <b>{esc(query)}</b> — صفحة <b>{page + 1}</b>:",
+        reply_markup={"inline_keyboard": buttons},
+        message_id=message_id,
+    )
+
+
+def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all", message_id: int = None):
+    rows = drama_get(f"/series?id=eq.{int(series_id)}&limit=1")
+    if not rows:
+        send_message(chat_id, "❌ المسلسل غير موجود.")
+        return
+
+    s = rows[0]
+    title_en = pick_english_title(s, kind="series")
+    variant_ar = _lang_code_to_ar(lang_code)
+    sub_key = variant_ar if variant_ar in ("مترجم", "مدبلج") else "الكل"
+    subscribed = is_drama_subscribed(chat_id, int(series_id), sub_key)
+
+    eps_query = f"/episodes?select=season_number,language&series_id=eq.{int(series_id)}"
+    if variant_ar in ("مترجم", "مدبلج"):
+        eps_query += f"&language=ilike.{quote(f'*{variant_ar}*')}"
+    eps = drama_get(eps_query)
+    seasons = sorted(list({e["season_number"] for e in eps if e.get("season_number") is not None}))
+
+    lines = [f"📺 <b>{esc(title_en)}</b>"]
+    if variant_ar in ("مترجم", "مدبلج"):
+        lines.append(f"🎙 النسخة: <b>{esc(variant_ar)}</b>")
+    if s.get("section_type"):
+        lines.append(f"🗂 القسم: <b>{esc(s['section_type'])}</b>")
+    if s.get("release_year"):
+        lines.append(f"📅 السنة: <b>{esc(s['release_year'])}</b>")
+    if s.get("rate") or s.get("tmdb_rating"):
+        lines.append(f"⭐ التقييم: <b>{esc(s.get('rate') or s.get('tmdb_rating'))}</b>")
+    story = pick_basic_or_tmdb(s, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً.")
+    lines.append(f"\n📝 <b>الوصف:</b>\n{esc(story)}")
+
+    buttons = []
+    row = []
+    for sn in seasons:
+        row.append({"text": f"📂 الموسم {sn}", "callback_data": f"drm_sea_{series_id}_{sn}_{lang_code}_0"})
+        if len(row) == 3:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+
+    sub_label = f"🔕 إلغاء متابعة ({sub_key})" if subscribed else f"🔔 متابعة ({sub_key})"
+    buttons.append([{"text": sub_label, "callback_data": f"drm_sub_{series_id}_{lang_code}"}])
+    buttons.append([
+        {
+            "text": "▶️ فتح صفحة المشاهدة",
+            "web_app": {"url": f"{WEBAPP_BASE_URL}/watch.html?type=drama_series&id={series_id}&lang={lang_code}"},
+        }
+    ])
+    buttons.append([{"text": "🔙 قسم المسلسلات", "callback_data": "drm_hub"}])
+
+    poster = pick_basic_or_tmdb(s, ["cover_url"], ["mdb_cover_url", "backdrop_url"], "")
+    if poster and str(poster).startswith("http") and message_id is None:
+        send_photo(chat_id, poster, "\n".join(lines), reply_markup={"inline_keyboard": buttons})
+    else:
+        send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": buttons}, message_id=message_id)
 
 # ==========================================
 # الاستعلامات والبحث
@@ -683,6 +1034,7 @@ def main_menu_markup(chat_id: int = None) -> dict:
             {"text": "🎲 اقتراح عشوائي", "callback_data": "rnd_start"},
             {"text": "🔔 متابعاتي", "callback_data": "my_subs_0"},
         ],
+        [{"text": "📺 مسلسلات (عربي • هندي • تركي)", "callback_data": "drm_hub"}],
         [
             {"text": "🗂 سلاسل الأفلام والمسلسلات", "callback_data": "franchises_0"},
         ],
@@ -1676,6 +2028,16 @@ def handle_update(update: dict):
             return
 
         mode = get_user_mode(chat_id)
+        if mode == "drama":
+            st = get_drama_state(chat_id)
+            run_drama_search(
+                chat_id,
+                text,
+                section=st.get("section", "all"),
+                lang_code=st.get("lang", "all"),
+                page=0,
+            )
+            return
         run_search_view(chat_id, text, mode=mode, page=0)
 
     elif "callback_query" in update:
@@ -1921,6 +2283,253 @@ def handle_update(update: dict):
                 message_id=message_id,
             )
 
+        elif data == "drm_hub":
+            answer_callback(cb_id)
+            show_drama_hub(chat_id, message_id=message_id)
+
+        elif data.startswith("drm_sec_"):
+            answer_callback(cb_id)
+            section = data.replace("drm_sec_", "", 1)
+            show_drama_section_menu(chat_id, section=section, message_id=message_id)
+
+        elif data.startswith("drm_mode_"):
+            answer_callback(cb_id)
+            _, _, section, lang_code = data.split("_", 3)
+            set_user_mode(chat_id, "drama")
+            set_drama_state(chat_id, section=section, lang=lang_code)
+            sec_lbl = dict(DRAMA_SECTIONS).get(section, "الكل")
+            lang_lbl = _lang_code_to_ar(lang_code)
+            send_message(
+                chat_id,
+                f"🔎 <b>وضع البحث في المسلسلات مفعّل</b>\n"
+                f"القسم: <b>{esc(sec_lbl)}</b> | النسخة: <b>{esc(lang_lbl)}</b>\n\n"
+                "اكتب اسم المسلسل الآن:",
+                reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع", "callback_data": "drm_hub"}]]},
+                message_id=message_id,
+            )
+
+        elif data.startswith("drm_list_"):
+            answer_callback(cb_id)
+            _, _, section, lang_code, pg = data.split("_", 4)
+            page = int(pg)
+            items, has_more = fetch_drama_list(section, lang_code, page=page, limit=PAGE_SIZE)
+            if not items and page == 0:
+                send_message(
+                    chat_id,
+                    "😕 لا توجد مسلسلات متاحة في هذا الفلتر حالياً.",
+                    reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع", "callback_data": f"drm_sec_{section}"}]]},
+                    message_id=message_id,
+                )
+                return
+
+            buttons = []
+            for en in items:
+                r = en["series"]
+                lv = en["lang"]
+                title = pick_english_title(r, kind="series")
+                yr = str(r.get("release_year") or "")[:4]
+                tag = f" [{lv}]" if lv in ("مترجم", "مدبلج") else ""
+                label = f"📺 {title}{tag}" + (f" ({yr})" if yr else "")
+                if len(label) > 62:
+                    label = label[:59] + "..."
+                lang_param = "dub" if lv == "مدبلج" else ("sub" if lv == "مترجم" else "all")
+                buttons.append([{"text": label, "callback_data": f"drm_card_{r['id']}_{lang_param}"}])
+
+            nav = []
+            if page > 0:
+                nav.append({"text": "⬅️ السابق", "callback_data": f"drm_list_{section}_{lang_code}_{page - 1}"})
+            if has_more:
+                nav.append({"text": "التالي ➡️", "callback_data": f"drm_list_{section}_{lang_code}_{page + 1}"})
+            if nav:
+                buttons.append(nav)
+            buttons.append([{"text": "🔙 رجوع", "callback_data": f"drm_sec_{section}"}])
+
+            send_message(
+                chat_id,
+                f"📋 <b>المسلسلات</b> — صفحة <b>{page + 1}</b>:",
+                reply_markup={"inline_keyboard": buttons},
+                message_id=message_id,
+            )
+
+        elif data.startswith("drm_srch_"):
+            answer_callback(cb_id)
+            parts = data.split("_", 5)
+            _, _, section, lang_code, pg, enc_q = parts
+            run_drama_search(chat_id, enc_q, section=section, lang_code=lang_code, page=int(pg), message_id=message_id)
+
+        elif data.startswith("drm_card_"):
+            answer_callback(cb_id)
+            _, _, sid, lang_code = data.split("_", 3)
+            send_drama_series_card(chat_id, int(sid), lang_code=lang_code)
+
+        elif data.startswith("drm_sea_"):
+            answer_callback(cb_id)
+            _, _, sid, sn, lang_code, pg = data.split("_", 5)
+            page = int(pg)
+            offset = page * PAGE_SIZE
+            variant_ar = _lang_code_to_ar(lang_code)
+            q = (
+                f"/episodes?select=id,episode_number,title,language"
+                f"&series_id=eq.{int(sid)}&season_number=eq.{int(sn)}"
+            )
+            if variant_ar in ("مترجم", "مدبلج"):
+                q += f"&language=ilike.{quote(f'*{variant_ar}*')}"
+            q += f"&order=episode_number.asc&offset={offset}&limit={PAGE_SIZE + 1}"
+            eps = drama_get(q)
+            has_more = len(eps) > PAGE_SIZE
+            page_eps = eps[:PAGE_SIZE]
+
+            if not page_eps and page == 0:
+                send_message(
+                    chat_id,
+                    "❌ لا توجد حلقات لهذه النسخة في هذا الموسم.",
+                    reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع", "callback_data": f"drm_card_{sid}_{lang_code}"}]]},
+                    message_id=message_id,
+                )
+                return
+
+            buttons = []
+            for ep in page_eps:
+                ep_lang = normalize_ep_lang(ep.get("language"))
+                label = f"الحلقة {ep['episode_number']} [{ep_lang}]"
+                buttons.append([
+                    {
+                        "text": label,
+                        "web_app": {"url": f"{WEBAPP_BASE_URL}/watch.html?type=drama_episode&id={ep['id']}"},
+                    }
+                ])
+
+            nav = []
+            if page > 0:
+                nav.append({"text": "⬅️ السابق", "callback_data": f"drm_sea_{sid}_{sn}_{lang_code}_{page - 1}"})
+            if has_more:
+                nav.append({"text": "التالي ➡️", "callback_data": f"drm_sea_{sid}_{sn}_{lang_code}_{page + 1}"})
+            if nav:
+                buttons.append(nav)
+            buttons.append([{"text": "🔙 رجوع للمسلسل", "callback_data": f"drm_card_{sid}_{lang_code}"}])
+
+            send_message(
+                chat_id,
+                f"🎬 <b>حلقات الموسم {sn}</b> — صفحة <b>{page + 1}</b>:",
+                reply_markup={"inline_keyboard": buttons},
+                message_id=message_id,
+            )
+
+        elif data.startswith("drm_sub_"):
+            _, _, sid, lang_code = data.split("_", 3)
+            variant_ar = _lang_code_to_ar(lang_code)
+            sub_key = variant_ar if variant_ar in ("مترجم", "مدبلج") else "الكل"
+            eps = drama_get(
+                f"/episodes?select=season_number,episode_number&series_id=eq.{int(sid)}"
+                f"&order=season_number.desc,episode_number.desc&limit=1"
+            )
+            last_ep = f"S{eps[0]['season_number']}E{eps[0]['episode_number']}" if eps else ""
+            now_sub = toggle_drama_subscription(chat_id, int(sid), sub_key, last_ep)
+            clear_message_markup(chat_id, message_id)
+            answer_callback(cb_id, f"تمت متابعة ({sub_key}) 🔔" if now_sub else f"تم إلغاء متابعة ({sub_key}) 🔕")
+
+        elif data.startswith("drm_subs_"):
+            answer_callback(cb_id)
+            pg = int(data.split("_")[2])
+            offset = max(0, pg) * PAGE_SIZE
+            subs = drama_get(
+                f"/drama_subscriptions?select=id,series_id,lang_variant,last_known_ep"
+                f"&chat_id=eq.{int(chat_id)}&order=id.desc&offset={offset}&limit={PAGE_SIZE + 1}"
+            )
+            has_more = len(subs) > PAGE_SIZE
+            chunk = subs[:PAGE_SIZE]
+            if not chunk and pg == 0:
+                send_message(
+                    chat_id,
+                    "🔔 لا توجد متابعات للمسلسلات حالياً.",
+                    reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع", "callback_data": "drm_hub"}]]},
+                    message_id=message_id,
+                )
+                return
+
+            buttons = []
+            for s in chunk:
+                sid = int(s["series_id"])
+                lv = s.get("lang_variant") or "الكل"
+                lang_param = "dub" if lv == "مدبلج" else ("sub" if lv == "مترجم" else "all")
+                s_rows = drama_get(f"/series?select=title_en,parsed_title&id=eq.{sid}&limit=1")
+                title = (s_rows[0].get("title_en") or s_rows[0].get("parsed_title") or f"#{sid}") if s_rows else f"#{sid}"
+                buttons.append([
+                    {"text": f"❌ إلغاء ({title[:20]} [{lv}])", "callback_data": f"drm_unsub_{s['id']}_{pg}"},
+                    {"text": "📺 عرض", "callback_data": f"drm_card_{sid}_{lang_param}"},
+                ])
+            nav = []
+            if pg > 0:
+                nav.append({"text": "⬅️ السابق", "callback_data": f"drm_subs_{pg - 1}"})
+            if has_more:
+                nav.append({"text": "التالي ➡️", "callback_data": f"drm_subs_{pg + 1}"})
+            if nav:
+                buttons.append(nav)
+            buttons.append([{"text": "🔙 رجوع", "callback_data": "drm_hub"}])
+
+            send_message(
+                chat_id,
+                f"🔔 <b>متابعات المسلسلات</b> — صفحة <b>{pg + 1}</b>:",
+                reply_markup={"inline_keyboard": buttons},
+                message_id=message_id,
+            )
+
+        elif data.startswith("drm_unsub_"):
+            _, _, sub_id, pg = data.split("_", 3)
+            drama_delete(f"/drama_subscriptions?id=eq.{int(sub_id)}&chat_id=eq.{int(chat_id)}")
+            clear_message_markup(chat_id, message_id)
+            answer_callback(cb_id, "تم إلغاء المتابعة")
+            send_message(
+                chat_id,
+                "تم إلغاء المتابعة. اضغط لفتح القائمة:",
+                reply_markup={"inline_keyboard": [[{"text": "🔔 متابعات المسلسلات", "callback_data": f"drm_subs_{int(pg)}"}]]},
+                message_id=message_id,
+            )
+
+        elif data.startswith("drm_fr_"):
+            answer_callback(cb_id)
+            pg = int(data.split("_")[2])
+            offset = max(0, pg) * PAGE_SIZE
+            frs = drama_get(
+                f"/series_franchises?select=id,title&is_active=eq.true"
+                f"&order=sort_order.asc,id.desc&offset={offset}&limit={PAGE_SIZE + 1}"
+            )
+            has_more = len(frs) > PAGE_SIZE
+            chunk = frs[:PAGE_SIZE]
+            if not chunk and pg == 0:
+                send_message(
+                    chat_id,
+                    "🗂 لا توجد سلاسل مسلسلات مضافة حالياً.",
+                    reply_markup={"inline_keyboard": [[{"text": "🔙 رجوع", "callback_data": "drm_hub"}]]},
+                    message_id=message_id,
+                )
+                return
+
+            buttons = [
+                [
+                    {
+                        "text": f"🎬 {f.get('title') or 'سلسلة'}",
+                        "web_app": {"url": f"{WEBAPP_BASE_URL}/franchise.html?source=drama&id={f['id']}"},
+                    }
+                ]
+                for f in chunk
+            ]
+            nav = []
+            if pg > 0:
+                nav.append({"text": "⬅️ السابق", "callback_data": f"drm_fr_{pg - 1}"})
+            if has_more:
+                nav.append({"text": "التالي ➡️", "callback_data": f"drm_fr_{pg + 1}"})
+            if nav:
+                buttons.append(nav)
+            buttons.append([{"text": "🔙 رجوع", "callback_data": "drm_hub"}])
+
+            send_message(
+                chat_id,
+                f"🗂 <b>سلاسل المسلسلات</b> — صفحة <b>{pg + 1}</b>:",
+                reply_markup={"inline_keyboard": buttons},
+                message_id=message_id,
+            )
+        
         elif data.startswith("pub_yes_") or data.startswith("pub_no_"):
             if not is_admin(chat_id):
                 answer_callback(cb_id, "غير مصرح لك بهذا الإجراء")
