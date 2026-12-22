@@ -866,7 +866,12 @@
     // ضع بيانات Supabase الخاصة بك هنا (المفتاح العام anon أو الذي تستخدمه للواجهة)
     const SUPABASE_URL = "https://lrpvtihqsrbigwzbrrcg.supabase.co";
     const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxycHZ0aWhxc3JiaWd3emJycmNnIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NzIzNDUwNCwiZXhwIjoyMTEyODEwNTA0fQ.F26lpKt00zPgZjtvFXLvjEw4brWgnXt0sthHe9zhv9g";
-
+    const DRAMA_URL = "https://ezbryqcjdxtrdldzicdr.supabase.co";
+    const DRAMA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6YnJ5cWNqZHh0cmRsZHppY2RyIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5Nzg1MDI1MywiZXhwIjoyMTEzNDI2MjUzfQ.Goq-y4tXOUvL7uUICDv8cvSv333FZfOoiSFoCcV9hHs";
+    const dramaLangParam = (params.get("lang") || "all").toLowerCase(); // 'sub' | 'dub' | 'all'
+    const isDramaMode = mediaType === "drama_series" || mediaType === "drama_episode";
+    const reactionMediaType = mediaType.replace(/^drama_/, "");
+    
     // شروط الحذف الذكي للفوت السلبي:
     // على الأقل 5 أصوات سلبية، وفرق سلبي >= 4، ونسبة السلبية >= 75%
     const MIN_DOWNVOTES_TO_HIDE = 5;
@@ -933,6 +938,43 @@
       }
     }
 
+    async function dramaFetch(path) {
+  const res = await fetch(`${DRAMA_URL}/rest/v1${path}`, {
+    headers: {
+      apikey: DRAMA_KEY,
+      Authorization: `Bearer ${DRAMA_KEY}`,
+      "Content-Type": "application/json",
+    },
+  });
+  if (!res.ok) return [];
+  const txt = await res.text();
+  return txt ? JSON.parse(txt) : [];
+}
+
+function parseVidspLinks(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  const m = trimmed.match(/https?:\/\/v\.vidsp\.net\/d\/([A-Za-z0-9_-]+)\.html/i);
+  if (m) {
+    const id = m[1];
+    return {
+      watchUrl: `https://v.vidsp.net/${id}`,
+      downloadUrl: `https://v.vidsp.net/d/${id}_o`,
+    };
+  }
+  return {
+    watchUrl: buildWatchUrlFromDownload(trimmed),
+    downloadUrl: trimmed,
+  };
+}
+
+function normalizeDramaLangLabel(raw) {
+  const v = String(raw || "").toLowerCase();
+  if (v.includes("مدبلج") || v.includes("dub")) return "مدبلج";
+  if (v.includes("مترجم") || v.includes("sub") || v.includes("ترجم")) return "مترجم";
+  return String(raw || "").trim();
+}
+
     function showToast(msg) {
       const el = document.getElementById("toast");
       el.textContent = msg;
@@ -944,28 +986,40 @@
     let seriesEpisodesCache = [];
     let selectedSeasonNum = null;
 
-    async function loadSeriesEpisodesSection(targetSeriesId, currentEpisodeId = null, preferredSeason = null) {
+    async function loadSeriesEpisodesSection(targetSeriesId, currentEpisodeId = null, preferredSeason = null, langFilter = "") {
       const section = document.getElementById("episodesSection");
       if (!targetSeriesId) {
         section.style.display = "none";
         return;
       }
 
-      const eps = await sbFetch(
-        `/episodes?select=id,series_id,season_number,episode_number,name,is_last_episode`
+      const fetchFn = isDramaMode ? dramaFetch : sbFetch;
+      const eps = await fetchFn(
+        `/episodes?select=id,series_id,season_number,episode_number,name,title,language,is_last_episode`
         + `&series_id=eq.${targetSeriesId}&order=season_number.asc,episode_number.asc`
       );
 
-      if (!eps.length) {
+      let filteredEps = eps;
+      const targetLangLabel =
+        langFilter === "sub" ? "مترجم" :
+        langFilter === "dub" ? "مدبلج" :
+        normalizeDramaLangLabel(langFilter);
+
+      if (isDramaMode && (targetLangLabel === "مترجم" || targetLangLabel === "مدبلج")) {
+        const byLang = eps.filter((e) => normalizeDramaLangLabel(e.language) === targetLangLabel);
+        if (byLang.length) filteredEps = byLang;
+      }
+
+      if (!filteredEps.length) {
         section.style.display = "none";
         return;
       }
 
-      seriesEpisodesCache = eps;
+      seriesEpisodesCache = filteredEps;
       section.style.display = "block";
 
-      const seasons = [...new Set(eps.map((e) => Number(e.season_number)).filter((n) => !Number.isNaN(n)))];
-      let activeEpObj = currentEpisodeId ? eps.find((e) => Number(e.id) === Number(currentEpisodeId)) : null;
+      const seasons = [...new Set(filteredEps.map((e) => Number(e.season_number)).filter((n) => !Number.isNaN(n)))];
+      let activeEpObj = currentEpisodeId ? filteredEps.find((e) => Number(e.id) === Number(currentEpisodeId)) : null;
 
       selectedSeasonNum =
         preferredSeason !== null
@@ -1111,7 +1165,54 @@ async function loadMainItem() {
         return;
       }
 
-      if (mediaType === "episode") {
+      if (mediaType === "drama_episode") {
+        const epRows = await dramaFetch(`/episodes?id=eq.${mediaId}&limit=1`);
+        if (!epRows.length) throw new Error("الحلقة غير موجودة");
+        const ep = epRows[0];
+        const sRows = ep.series_id ? await dramaFetch(`/series?id=eq.${ep.series_id}&limit=1`) : [];
+        const series = sRows[0] || {};
+        const epLang = normalizeDramaLangLabel(ep.language);
+        const epTitle = ep.title || ep.name || `S${ep.season_number}E${ep.episode_number}`;
+        let parsedLinks = ep.download_links;
+        if (typeof parsedLinks === "string") {
+          try { parsedLinks = JSON.parse(parsedLinks); } catch { parsedLinks = []; }
+        }
+        currentItem = {
+          ...series,
+          ...ep,
+          _kind: "episode",
+          _seriesId: ep.series_id || series.id || null,
+          _dramaLang: epLang,
+          _dramaLinks: Array.isArray(parsedLinks) ? parsedLinks : [],
+          _titleEn: `${pickEnglishTitle(series, "series")} — S${ep.season_number}E${ep.episode_number}${epLang ? ` [${epLang}]` : ""}`,
+          _storyAr: ep.ajax_preview || pickBasicOrTmdb(series, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً."),
+          _categoryAr: pickBasicOrTmdb(series, ["category"], ["genres"], "غير محدد"),
+          _backdrop: ep.poster_url || pickBasicOrTmdb(series, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
+          _logo: series.logo_en_url || series.logo_ar_url || series.logo_url || "",
+          _rating: pickBasicOrTmdb(series, ["rate"], ["tmdb_rating"], ""),
+          _year: pickBasicOrTmdb(series, ["release_year"], ["release_date"], ""),
+          _runtime: pickBasicOrTmdb(series, [], ["episode_run_time"], ""),
+        };
+      } else if (mediaType === "drama_series") {
+        const rows = await dramaFetch(`/series?id=eq.${mediaId}&limit=1`);
+        if (!rows.length) throw new Error("المسلسل غير موجود");
+        const s = rows[0];
+        const langLabel = dramaLangParam === "dub" ? "مدبلج" : (dramaLangParam === "sub" ? "مترجم" : "");
+        currentItem = {
+          ...s,
+          _kind: "series",
+          _seriesId: s.id,
+          _dramaLang: langLabel,
+          _titleEn: `${pickEnglishTitle(s, "series")}${langLabel ? ` [${langLabel}]` : ""}`,
+          _storyAr: pickBasicOrTmdb(s, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً."),
+          _categoryAr: pickBasicOrTmdb(s, ["category"], ["genres"], "غير محدد"),
+          _backdrop: pickBasicOrTmdb(s, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
+          _logo: s.logo_en_url || s.logo_ar_url || s.logo_url || "",
+          _rating: pickBasicOrTmdb(s, ["rate"], ["tmdb_rating"], ""),
+          _year: pickBasicOrTmdb(s, ["release_year"], ["release_date"], ""),
+          _runtime: pickBasicOrTmdb(s, [], ["episode_run_time"], ""),
+        };
+      } else if (mediaType === "episode") {
         const epRows = await sbFetch(`/episodes?id=eq.${mediaId}&limit=1`);
         if (!epRows.length) throw new Error("الحلقة غير موجودة");
         const ep = epRows[0];
@@ -1170,9 +1271,19 @@ async function loadMainItem() {
 
       const epSec = document.getElementById("episodesSection");
       if (currentItem._kind === "episode") {
-        await loadSeriesEpisodesSection(currentItem._seriesId, currentItem.id, currentItem.season_number);
+        await loadSeriesEpisodesSection(
+          currentItem._seriesId,
+          currentItem.id,
+          currentItem.season_number,
+          isDramaMode ? currentItem._dramaLang : ""
+        );
       } else if (currentItem._kind === "series") {
-        await loadSeriesEpisodesSection(currentItem._seriesId, null, null);
+        await loadSeriesEpisodesSection(
+          currentItem._seriesId,
+          null,
+          null,
+          isDramaMode ? dramaLangParam : ""
+        );
       } else if (epSec) {
         epSec.style.display = "none";
       }
@@ -1185,166 +1296,6 @@ async function loadMainItem() {
 
       document.getElementById("loadingScreen").style.display = "none";
       document.getElementById("appContent").style.display = "block";
-    }
-
-    function renderHeroAndDetails() {
-      const item = currentItem;
-      document.title = `${item._titleEn} — فشار`;
-
-      const backdropEl = document.getElementById("heroBackdrop");
-      if (item._backdrop) {
-        backdropEl.src = item._backdrop;
-      }
-
-      const logoEl = document.getElementById("heroLogo");
-      const titleEl = document.getElementById("heroTitle");
-      titleEl.textContent = item._titleEn;
-
-      if (item._logo) {
-        logoEl.src = item._logo;
-        logoEl.style.display = "block";
-        logoEl.onerror = () => {
-          logoEl.style.display = "none";
-        };
-      } else {
-        logoEl.style.display = "none";
-      }
-
-      const badgesEl = document.getElementById("heroBadges");
-      badgesEl.innerHTML = "";
-      const yrStr = item._year ? String(item._year).slice(0, 4) : "";
-      if (yrStr) badgesEl.innerHTML += `<span class="badge">📅 ${yrStr}</span>`;
-      if (item._rating) badgesEl.innerHTML += `<span class="badge gold">⭐ ${item._rating}</span>`;
-      if (item.quality) badgesEl.innerHTML += `<span class="badge accent">🎞 ${item.quality}</span>`;
-      if (item._categoryAr) badgesEl.innerHTML += `<span class="badge">🏷 ${item._categoryAr}</span>`;
-
-      document.getElementById("storyText").textContent = item._storyAr;
-
-      const infoGrid = document.getElementById("infoGrid");
-      const infoEntries = [];
-      if (item.language) infoEntries.push(["اللغة", item.language]);
-      if (item.country) infoEntries.push(["الدولة", item.country]);
-      if (item._runtime) infoEntries.push(["المدة", `${item._runtime}`]);
-      if (item.status) infoEntries.push(["الحالة", item.status]);
-      if (item.number_of_seasons) infoEntries.push(["المواسم", item.number_of_seasons]);
-      if (item.number_of_episodes) infoEntries.push(["الحلقات", item.number_of_episodes]);
-      if (item.networks) infoEntries.push(["الشبكة", Array.isArray(item.networks) ? item.networks.join(", ") : item.networks]);
-
-      infoGrid.innerHTML = infoEntries
-        .map(
-          ([label, val]) => `
-            <div class="info-item">
-              <span class="info-label">${label}</span>
-              <span class="info-val">${val}</span>
-            </div>
-          `
-        )
-        .join("");
-
-      const actionsRow = document.getElementById("actionsRow");
-      actionsRow.className = "actions-group";
-      actionsRow.innerHTML = "";
-
-      const qualityDefs = [
-        ["download_720", "720p", true],
-        ["download_480", "480p", false],
-        ["download_240", "240p", false],
-      ];
-
-      for (const [field, qLabel, isPrimary] of qualityDefs) {
-        const dlUrl = item[field] && String(item[field]).trim();
-        if (dlUrl && dlUrl.startsWith("http")) {
-          const pair = document.createElement("div");
-          pair.className = "quality-pair";
-
-          const dlBtn = document.createElement("a");
-          dlBtn.href = dlUrl;
-          dlBtn.target = "_blank";
-          dlBtn.rel = "noopener noreferrer";
-          dlBtn.className = `btn ${isPrimary ? "btn-primary" : ""}`;
-          dlBtn.textContent = `📥 تحميل ${qLabel}`;
-          pair.appendChild(dlBtn);
-
-          const watchUrl = buildWatchUrlFromDownload(dlUrl);
-          if (watchUrl) {
-            const watchBtn = document.createElement("a");
-            watchBtn.href = watchUrl;
-            watchBtn.target = "_blank";
-            watchBtn.rel = "noopener noreferrer";
-            watchBtn.className = "btn";
-            watchBtn.textContent = `▶️ مشاهدة ${qLabel}`;
-            pair.appendChild(watchBtn);
-          }
-
-          actionsRow.appendChild(pair);
-        }
-      }
-
-      if (item.trailer_url && String(item.trailer_url).startsWith("http")) {
-        const trailerPair = document.createElement("div");
-        trailerPair.className = "quality-pair";
-        const trBtn = document.createElement("a");
-        trBtn.href = item.trailer_url;
-        trBtn.target = "_blank";
-        trBtn.rel = "noopener noreferrer";
-        trBtn.className = "btn";
-        trBtn.textContent = "🎬 مشاهدة التريلر";
-        trailerPair.appendChild(trBtn);
-        actionsRow.appendChild(trailerPair);
-      }
-    }
-    async function loadReactionsAndRatings() {
-      const reactions = await sbFetch(
-        `/media_reactions?select=reaction_type,user_tg_id&media_type=eq.${mediaType}&media_id=eq.${mediaId}`
-      );
-      const counts = {};
-      userReaction = null;
-
-      for (const r of reactions) {
-        counts[r.reaction_type] = (counts[r.reaction_type] || 0) + 1;
-        if (Number(r.user_tg_id) === currentUserId) {
-          userReaction = r.reaction_type;
-        }
-      }
-
-      const bar = document.getElementById("reactionsBar");
-      bar.innerHTML = "";
-      for (const rx of FACEBOOK_REACTIONS) {
-        const cnt = counts[rx.key] || 0;
-        const active = userReaction === rx.key;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `reaction-btn ${active ? "active" : ""}`;
-        btn.innerHTML = `<span class="emoji-icon">${rx.emoji}</span><span>${rx.label}</span><span>${cnt}</span>`;
-        btn.onclick = () => toggleReaction(rx.key);
-        bar.appendChild(btn);
-      }
-
-      const ratings = await sbFetch(
-        `/media_ratings?select=rating_value,user_tg_id&media_type=eq.${mediaType}&media_id=eq.${mediaId}`
-      );
-      userRating = null;
-      let sum = 0;
-      for (const rt of ratings) {
-        sum += Number(rt.rating_value || 0);
-        if (Number(rt.user_tg_id) === currentUserId) {
-          userRating = Number(rt.rating_value);
-        }
-      }
-
-      const avgBadge = document.getElementById("avgRatingBadge");
-      if (ratings.length > 0) {
-        const avg = (sum / ratings.length).toFixed(1);
-        avgBadge.textContent = `تقييم الجمهور: ${avg} / 5 (${ratings.length})`;
-      } else {
-        avgBadge.textContent = itemRatingFallbackText();
-      }
-
-      document.getElementById("userRatingNote").textContent = userRating
-        ? `تقييمك الحالي: ${userRating} من 5 نجوم`
-        : "اختر عدد النجوم لتقييم العمل";
-
-      renderStars();
     }
 
     function itemRatingFallbackText() {
@@ -1520,6 +1471,30 @@ async function loadMainItem() {
     async function loadSimilarMedia() {
       const grid = document.getElementById("similarGrid");
       grid.innerHTML = "";
+
+      if (isDramaMode) {
+        const rows = await dramaFetch(`/series?id=neq.${mediaId}&order=id.desc&limit=6`);
+        for (const r of rows) {
+          const titleEn = pickEnglishTitle(r, "series");
+          const poster = pickBasicOrTmdb(r, ["cover_url"], ["mdb_cover_url", "backdrop_url"], "");
+          const yr = pickBasicOrTmdb(r, ["release_year"], ["release_date"], "");
+          const card = document.createElement("div");
+          card.className = "similar-card";
+          card.innerHTML = `
+            <img class="similar-poster" src="${escapeAttr(poster)}" alt="${escapeAttr(titleEn)}" loading="lazy" />
+            <div class="similar-info">
+              <div class="similar-title">${escapeHtml(titleEn)}</div>
+              <div class="similar-sub">${yr ? String(yr).slice(0, 4) : "مسلسل"}</div>
+            </div>
+          `;
+          card.onclick = () => {
+            window.location.href = `watch.html?type=drama_series&id=${r.id}`;
+          };
+          grid.appendChild(card);
+        }
+        return;
+      }
+
       const targetTable = mediaType === "series" ? "series" : "movies";
       const targetType = mediaType === "series" ? "series" : "movie";
 
