@@ -281,13 +281,22 @@
 
   <section id="tab-drama" class="hidden">
   <div class="panel">
-    <h3>تصنيف المسلسلات الجديدة (غير المصنفة أو الكل)</h3>
+    <h3>تصنيف وفاحص نواقص مسلسلات الدراما</h3>
     <div class="toolbar">
-      <input type="text" id="dramaSearchInput" placeholder="ابحث عن مسلسل..." onkeydown="if(event.key==='Enter')loadDramaSeries(dramaUnassignedOnly)" />
+      <input type="text" id="dramaSearchInput" placeholder="ابحث عن مسلسل..." onkeydown="if(event.key==='Enter')loadDramaMissing(0)" />
+      <select id="dramaMissingFilter" onchange="loadDramaMissing(0)">
+        <option value="all">الكل</option>
+        <option value="no_story">بدون وصف</option>
+        <option value="en_story">وصف إنجليزي فقط (بدون story_ar)</option>
+        <option value="no_cover">بدون كافر</option>
+        <option value="no_backdrop">بدون باكدروب</option>
+      </select>
+      <button class="btn" onclick="loadDramaMissing(0)">🩺 فحص النواقص</button>
       <button class="btn" onclick="loadDramaSeries(true)">غير المصنفة فقط</button>
-      <button class="btn" onclick="loadDramaSeries(false)">الكل</button>
+      <button class="btn" onclick="loadDramaSeries(false)">الكل (تصنيف)</button>
     </div>
     <div id="dramaSeriesList"></div>
+    <div class="pagination" id="dramaPager"></div>
   </div>
 
   <div class="panel">
@@ -367,6 +376,25 @@
     ["overview", "الوصف", "textarea"],
   ];
 
+  const DRAMA_FIELDS = [
+    ["title_ar", "الاسم بالعربية", "text"],
+    ["title_en", "الاسم بالإنجليزية", "text"],
+    ["parsed_title", "الاسم المنسق (parsed_title)", "text"],
+    ["release_year", "سنة الإصدار", "text"],
+    ["rate", "التقييم", "text"],
+    ["section_type", "القسم (ar / hi / tr)", "text"],
+    ["cover_url", "رابط الكافر (cover_url)", "text"],
+    ["mdb_cover_url", "كافر MDB", "text"],
+    ["backdrop_url", "رابط الباكدروب", "text"],
+    ["logo_en_url", "رابط اللوجو الإنجليزي", "text"],
+    ["story_ar", "القصة بالعربية", "textarea"],
+    ["story_en", "القصة بالإنجليزية", "textarea"],
+  ];
+
+  let dramaMode = "missing"; // "missing" | "classify"
+  let dramaPage = 0;
+  window._lastDramaRows = [];
+
   function toast(msg) {
     const t = document.getElementById("toast");
     t.textContent = msg;
@@ -413,6 +441,64 @@ async function loadDramaSeries(unassignedOnly = true) {
       </div>
     </div>
   `).join("") || '<p style="color:var(--muted);">لا توجد نتائج</p>';
+}
+
+async function loadDramaMissing(page = 0) {
+  dramaMode = "missing";
+  dramaPage = page;
+  const q = encodeURIComponent(document.getElementById("dramaSearchInput")?.value.trim() || "");
+  const filter = encodeURIComponent(document.getElementById("dramaMissingFilter")?.value || "all");
+  const res = await apiGet(`action=drama_series_missing&filter=${filter}&q=${q}&page=${page}&limit=20`);
+  const box = document.getElementById("dramaSeriesList");
+  if (!res.ok) {
+    box.innerHTML = "تعذر التحميل";
+    return;
+  }
+  const rows = res.rows || [];
+  window._lastDramaRows = rows;
+  box.innerHTML = rows.map((s, i) => {
+    const flags = [];
+    if (!s.story_ar && !s.story) flags.push('<span class="badge b-warn">بدون قصة</span>');
+    else if (!s.story_ar && s.story_en) flags.push('<span class="badge b-info">قصة EN</span>');
+    if (!s.cover_url && !s.mdb_cover_url) flags.push('<span class="badge b-warn">بدون كافر</span>');
+    if (!s.backdrop_url) flags.push('<span class="badge b-warn">بدون باكدروب</span>');
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;">
+        <div>
+          <b>#${s.id}</b> ${esc(s.title_ar || s.title_en || s.parsed_title || "")}
+          <small style="color:var(--muted);">(${esc(s.release_year || "-")})</small>
+          ${flags.join(" ")}
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <button class="btn btn-sm" onclick="openEditDramaModal(${i})">✏️ تعديل</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteDramaSeries(${s.id})">🗑 حذف</button>
+          <span class="badge b-info">قسم: ${esc(s.section_type || "غير محدد")}</span>
+        </div>
+      </div>
+    `;
+  }).join("") || '<p style="color:var(--muted);">لا توجد نواقص مطابقة 🎉</p>';
+  renderPager("dramaPager", page, res.total || 0, res.limit || 20, loadDramaMissing);
+}
+
+function openEditDramaModal(index) {
+  const row = window._lastDramaRows[index];
+  if (!row) return;
+  currentModal = { mode: "drama_update", table: "drama_series", id: row.id };
+  document.getElementById("modalTitle").textContent = `تعديل مسلسل دراما #${row.id}`;
+  renderModalForm(DRAMA_FIELDS, row);
+  document.getElementById("editModal").classList.add("open");
+}
+
+async function deleteDramaSeries(seriesId) {
+  if (!confirm(`متأكد إنك عاوز تحذف مسلسل الدراما #${seriesId} وكل حلقاته؟`)) return;
+  const res = await apiPost({ action: "drama_series_delete", id: seriesId });
+  if (res.ok) {
+    toast("تم حذف المسلسل ✅");
+    if (dramaMode === "classify") loadDramaSeries(dramaUnassignedOnly);
+    else loadDramaMissing(dramaPage);
+  } else {
+    toast("فشل حذف المسلسل ❌");
+  }
 }
 
 async function setDramaSection(seriesId, sectionType) {
@@ -551,7 +637,8 @@ async function deleteDramaFranchiseItem(id) {
     else if (currentTab === "users") loadUsersAndSubs();
     else if (currentTab === "franchises") loadFranchises();
     else if (currentTab === "drama") {
-      loadDramaSeries(true);
+      if (dramaMode === "classify") loadDramaSeries(dramaUnassignedOnly);
+      else loadDramaMissing(dramaPage);
       loadDramaFranchises();
     }
   }
@@ -717,7 +804,7 @@ async function deleteDramaFranchiseItem(id) {
           <td>${esc(s.release_year || "-")}</td>
           <td>${esc(s.number_of_seasons || "-")}</td>
           <td style="white-space:nowrap;">
-            <button class="btn btn-sm" onclick="loadEpisodes(${s.id}, '${esc(s.title_en || s.parsed_title || "")}')">📂 الحلقات</button>
+            <button class="btn btn-sm" onclick="loadEpisodes(${s.id}, window._lastSeries[${i}].title_en || window._lastSeries[${i}].parsed_title || '')">📂 الحلقات</button>
             <button class="btn btn-sm" onclick="openEditModal('series', window._lastSeries[${i}])">✏️ تعديل</button>
             <button class="btn btn-sm btn-danger" onclick="delItem('series', ${s.id}, () => loadSeries(${page}))">🗑</button>
           </td>
@@ -810,12 +897,20 @@ async function deleteDramaFranchiseItem(id) {
       const val = el.value.trim();
       fields[el.dataset.key] = val === "" ? null : val;
     });
-    const res = await apiPost({
-      action: currentModal.mode,
-      table: currentModal.table,
-      id: currentModal.id,
-      fields,
-    });
+
+    const res = currentModal.mode === "drama_update"
+      ? await apiPost({
+          action: "drama_series_update",
+          id: currentModal.id,
+          fields,
+        })
+      : await apiPost({
+          action: currentModal.mode,
+          table: currentModal.table,
+          id: currentModal.id,
+          fields,
+        });
+  
     if (res.ok) {
       toast("تم الحفظ بنجاح ✅");
       closeModal();
