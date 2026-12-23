@@ -432,7 +432,7 @@ async function loadDramaSeries(unassignedOnly = true) {
   const items = res.items || [];
   box.innerHTML = items.map(s => `
     <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;">
-      <div><b>#${s.id}</b> ${esc(s.title_en || s.parsed_title || "")} <small style="color:var(--muted);">(${esc(s.release_year || "-")})</small></div>
+      <div><b>#${s.id}</b> ${esc(s.parsed_title || s.title_ar || s.title_en || "")} <small style="color:var(--muted);">(${esc(s.release_year || "-")})</small></div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         <button class="btn btn-sm" onclick="setDramaSection(${s.id}, 'ar')">🇸🇦 عربي</button>
         <button class="btn btn-sm" onclick="setDramaSection(${s.id}, 'hi')">🇮🇳 هندي</button>
@@ -465,7 +465,7 @@ async function loadDramaMissing(page = 0) {
     return `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;">
         <div>
-          <b>#${s.id}</b> ${esc(s.title_ar || s.title_en || s.parsed_title || "")}
+          <b>#${s.id}</b> ${esc(s.parsed_title || s.title_ar || s.title_en || "")}
           <small style="color:var(--muted);">(${esc(s.release_year || "-")})</small>
           ${flags.join(" ")}
         </div>
