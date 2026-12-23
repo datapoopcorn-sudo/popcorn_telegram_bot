@@ -498,16 +498,20 @@
     container.innerHTML = hydrated.map((entry, idx) => {
       const m = entry.data;
       const isMovie = entry.kind === "movie";
-      const title = isMovie
-        ? (m.title_en || m.scraped_title || "Untitled")
-        : (m.title_en || m.parsed_title || m.title_ar || "Untitled");
+      const title = isDrama
+        ? (m.title_ar || m.parsed_title || m.title_en || "Untitled")
+        : isMovie
+          ? (m.title_en || m.scraped_title || "Untitled")
+          : (m.title_en || m.parsed_title || m.title_ar || "Untitled");
       const year = String(m.year || m.scraped_year || m.release_year || m.release_date || "").slice(0, 4);
       const rate = m.rate || m.tmdb_rating || "";
       const backdrop = m.backdrop_url || m.cover_url || m.mdb_cover_url || "";
       const logo = isMovie
         ? (m.logo_url || m.logo_en_url || "")
         : (m.logo_en_url || m.logo_ar_url || m.logo_url || "");
-      const story = m.story || m.story_ar || m.story_en || "لا يتوفر وصف حالياً.";
+      const story = isDrama
+        ? (m.story_ar || m.story || m.story_en || "لا يتوفر وصف حالياً.")
+        : (m.story || m.story_ar || m.story_en || "لا يتوفر وصف حالياً.");
       const cast3 = extractTop3Cast(m.cast_members);
 
       dotsEl.innerHTML += `<div class="dot ${idx === 0 ? 'active' : ''}" onclick="scrollToSlide(${idx})"></div>`;
