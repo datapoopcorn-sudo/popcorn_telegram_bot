@@ -391,37 +391,54 @@ class handler(BaseHTTPRequestHandler):
                 "id,parsed_title,title_ar,title_en,release_year,section_type,"
                 "rate,tmdb_rating,story_ar,story_en,story,cover_url,mdb_cover_url,backdrop_url,logo_en_url"
             )
-            filters = []
+
+            # نجلب مجموعة كافية ثم نطبّق فلاتر النواقص بدقة في بايثون لضمان تطابق total مع rows
+            # مع الحفاظ على البحث النصي والترقيم في PostgREST
+            base_path = f"/series?select={select_cols}&order=id.desc&limit=1000"
             if q:
                 enc = quote(f"*{q}*")
-                filters.append(f"or=(title_en.ilike.{enc},parsed_title.ilike.{enc},title_ar.ilike.{enc})")
+                base_path += f"&or=(parsed_title.ilike.{enc},title_ar.ilike.{enc},title_en.ilike.{enc})"
 
-            if fmode == "no_story":
-                filters.append("and=(story_ar.is.null,story.is.null,story_en.is.null)")
-            elif fmode == "en_story":
-                filters.append("and=(or(story_ar.is.null,story_ar.eq.),story_en.not.is.null)")
-            elif fmode == "no_cover":
-                filters.append("and=(or(cover_url.is.null,cover_url.eq.),or(mdb_cover_url.is.null,mdb_cover_url.eq.))")
-            elif fmode == "no_backdrop":
-                filters.append("or=(backdrop_url.is.null,backdrop_url.eq.)")
+            all_rows = drama_admin_get(base_path)
 
-            path = f"/series?select={select_cols}&order=id.desc&offset={offset}&limit={limit}"
-            if filters:
-                path += "&" + "&".join(filters)
+            def _is_blank(val) -> bool:
+                return val is None or str(val).strip() == ""
 
-            data, status, cr = http_req(
-                "GET",
-                f"{DRAMA_REST}{path}",
-                extra_headers={**HEADERS_DRAMA, "Prefer": "count=exact"},
+            def _matches_missing(s: dict) -> bool:
+                has_any_story = not (
+                    _is_blank(s.get("story_ar"))
+                    and _is_blank(s.get("story"))
+                    and _is_blank(s.get("story_en"))
+                )
+                has_ar_or_story = not (_is_blank(s.get("story_ar")) and _is_blank(s.get("story")))
+                has_cover = not (_is_blank(s.get("cover_url")) and _is_blank(s.get("mdb_cover_url")))
+                has_backdrop = not _is_blank(s.get("backdrop_url"))
+
+                if fmode == "no_story":
+                    return not has_any_story
+                if fmode == "en_story":
+                    return (not has_ar_or_story) and (not _is_blank(s.get("story_en")))
+                if fmode == "no_cover":
+                    return not has_cover
+                if fmode == "no_backdrop":
+                    return not has_backdrop
+                return True
+
+            filtered = [s for s in all_rows if _matches_missing(s)]
+            total = len(filtered)
+            rows = filtered[offset : offset + limit]
+
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "rows": rows,
+                    "total": total,
+                    "page": page,
+                    "limit": limit,
+                    "filter": fmode,
+                },
             )
-            total = 0
-            if cr and "/" in cr:
-                try:
-                    total = int(cr.split("/")[1])
-                except Exception:
-                    total = 0
-            rows = data if status == 200 and isinstance(data, list) else []
-            self._send_json(200, {"ok": True, "rows": rows, "total": total, "page": page, "limit": limit})
         
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
