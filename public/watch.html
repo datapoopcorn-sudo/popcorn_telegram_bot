@@ -766,8 +766,11 @@
       }
 
       const fetchFn = isDramaMode ? dramaFetch : sbFetch;
+      const cols = isDramaMode
+        ? "id,series_id,season_number,episode_number,name,title,language,is_last_episode"
+        : "id,series_id,season_number,episode_number,name,is_last_episode";
       const eps = await fetchFn(
-        `/episodes?select=id,series_id,season_number,episode_number,name,title,language,is_last_episode`
+        `/episodes?select=${cols}`
         + `&series_id=eq.${targetSeriesId}&order=season_number.asc,episode_number.asc`
       );
 
@@ -884,6 +887,9 @@
         if (typeof parsedLinks === "string") {
           try { parsedLinks = JSON.parse(parsedLinks); } catch { parsedLinks = []; }
         }
+
+        const dramaTitle = series.title_ar || series.parsed_title || series.title_en || "Untitled";
+        
         currentItem = {
           ...series,
           ...ep,
@@ -891,8 +897,8 @@
           _seriesId: ep.series_id || series.id || null,
           _dramaLang: epLang,
           _dramaLinks: Array.isArray(parsedLinks) ? parsedLinks : [],
-          _titleEn: `${pickEnglishTitle(series, "series")} — S${ep.season_number}E${ep.episode_number}${epLang ? ` [${epLang}]` : ""}`,
-          _storyAr: ep.ajax_preview || pickBasicOrTmdb(series, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً."),
+          _titleEn: `${dramaTitle} — S${ep.season_number}E${ep.episode_number}${epLang ? ` [${epLang}]` : ""}`,
+          _storyAr: ep.ajax_preview || series.story_ar || series.story || series.story_en || "لا يتوفر وصف حالياً.",
           _categoryAr: pickBasicOrTmdb(series, ["category"], ["genres"], "غير محدد"),
           _backdrop: ep.poster_url || pickBasicOrTmdb(series, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
           _logo: series.logo_en_url || series.logo_ar_url || series.logo_url || "",
@@ -905,13 +911,16 @@
         if (!rows.length) throw new Error("المسلسل غير موجود");
         const s = rows[0];
         const langLabel = dramaLangParam === "dub" ? "مدبلج" : (dramaLangParam === "sub" ? "مترجم" : "");
+
+        const dramaTitle = s.title_ar || s.parsed_title || s.title_en || "Untitled";
+        
         currentItem = {
           ...s,
           _kind: "series",
           _seriesId: s.id,
           _dramaLang: langLabel,
-          _titleEn: `${pickEnglishTitle(s, "series")}${langLabel ? ` [${langLabel}]` : ""}`,
-          _storyAr: pickBasicOrTmdb(s, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً."),
+          _titleEn: `${dramaTitle}${langLabel ? ` [${langLabel}]` : ""}`,
+          _storyAr: s.story_ar || s.story || s.story_en || "لا يتوفر وصف حالياً.",
           _categoryAr: pickBasicOrTmdb(s, ["category"], ["genres"], "غير محدد"),
           _backdrop: pickBasicOrTmdb(s, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
           _logo: s.logo_en_url || s.logo_ar_url || s.logo_url || "",
