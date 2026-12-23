@@ -448,24 +448,46 @@ async function loadDramaMissing(page = 0) {
   dramaPage = page;
   const q = encodeURIComponent(document.getElementById("dramaSearchInput")?.value.trim() || "");
   const filter = encodeURIComponent(document.getElementById("dramaMissingFilter")?.value || "all");
-  const res = await apiGet(`action=drama_series_missing&filter=${filter}&q=${q}&page=${page}&limit=20`);
   const box = document.getElementById("dramaSeriesList");
-  if (!res.ok) {
-    box.innerHTML = "تعذر التحميل";
+  box.innerHTML = '<p style="color:var(--muted);">جاري الفحص...</p>';
+
+  let res;
+  try {
+    res = await apiGet(`action=drama_series_missing&filter=${filter}&q=${q}&page=${page}&limit=20`);
+  } catch (err) {
+    box.innerHTML = `<p style="color:#fca5a5;">خطأ في الاتصال: ${esc(err.message || err)}</p>`;
     return;
   }
-  const rows = res.rows || [];
+
+  if (!res || !res.ok) {
+    box.innerHTML = `<p style="color:#fca5a5;">تعذر التحميل: ${esc(res?.error || "استجابة غير متوقعة")}</p>`;
+    return;
+  }
+
+  const rows = Array.isArray(res.rows) ? res.rows : [];
+  const total = Number(res.total ?? rows.length);
+  const limit = Number(res.limit || 20);
   window._lastDramaRows = rows;
+
+  if (!rows.length) {
+    box.innerHTML = '<p style="color:var(--muted);">لا توجد نواقص مطابقة 🎉</p>';
+    renderPager("dramaPager", page, total, limit, loadDramaMissing);
+    return;
+  }
+
   box.innerHTML = rows.map((s, i) => {
     const flags = [];
-    if (!s.story_ar && !s.story) flags.push('<span class="badge b-warn">بدون قصة</span>');
-    else if (!s.story_ar && s.story_en) flags.push('<span class="badge b-info">قصة EN</span>');
+    const noArOrMain = !s.story_ar && !s.story;
+    if (noArOrMain && !s.story_en) flags.push('<span class="badge b-warn">بدون قصة</span>');
+    else if (noArOrMain && s.story_en) flags.push('<span class="badge b-info">قصة EN</span>');
     if (!s.cover_url && !s.mdb_cover_url) flags.push('<span class="badge b-warn">بدون كافر</span>');
     if (!s.backdrop_url) flags.push('<span class="badge b-warn">بدون باكدروب</span>');
+
+    const title = s.parsed_title || s.title_ar || s.title_en || "";
     return `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;">
         <div>
-          <b>#${s.id}</b> ${esc(s.parsed_title || s.title_ar || s.title_en || "")}
+          <b>#${s.id}</b> ${esc(title)}
           <small style="color:var(--muted);">(${esc(s.release_year || "-")})</small>
           ${flags.join(" ")}
         </div>
@@ -476,8 +498,9 @@ async function loadDramaMissing(page = 0) {
         </div>
       </div>
     `;
-  }).join("") || '<p style="color:var(--muted);">لا توجد نواقص مطابقة 🎉</p>';
-  renderPager("dramaPager", page, res.total || 0, res.limit || 20, loadDramaMissing);
+  }).join("");
+
+  renderPager("dramaPager", page, total, limit, loadDramaMissing);
 }
 
 function openEditDramaModal(index) {
