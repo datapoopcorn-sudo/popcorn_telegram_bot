@@ -303,6 +303,38 @@ def consume_button_once(callback_id: str, chat_id: int, message_id: int, data: s
 
     return True
 
+def build_franchise_buttons(franchises: list, is_drama: bool = False, subscribed_ids: set = None) -> list:
+    subscribed_ids = subscribed_ids or set()
+    rows = []
+    for f in franchises:
+        fid = int(f["id"])
+        title = (f.get("title") or "سلسلة").strip()
+        is_sub = fid in subscribed_ids
+
+        url = (
+            f"{WEBAPP_BASE_URL}/franchise.html?source=drama&id={fid}"
+            if is_drama
+            else f"{WEBAPP_BASE_URL}/franchise.html?id={fid}"
+        )
+        sub_cb = f"drm_frsub_{fid}" if is_drama else f"frsub_{fid}"
+        sub_txt = "🔕 إلغاء المتابعة" if is_sub else "🔔 متابعة"
+
+        rows.append([
+            {"text": f"🎬 {title}", "web_app": {"url": url}},
+            {"text": sub_txt, "callback_data": sub_cb},
+        ])
+    return rows
+
+def get_user_franchise_sub_ids(chat_id: int, is_drama: bool = False) -> set:
+    cid = int(chat_id)
+    if is_drama:
+        rows = drama_get(f"/drama_franchise_subscriptions?select=franchise_id&chat_id=eq.{cid}")
+    else:
+        rows = sb_get(f"/franchise_subscriptions?select=franchise_id&chat_id=eq.{cid}")
+    return {int(r["franchise_id"]) for r in rows if r.get("franchise_id") is not None}
+
+
+
 # ==========================================
 # النصوص والأسماء الإنجليزية والتصنيفات
 # ==========================================
@@ -576,6 +608,132 @@ def set_drama_state(chat_id: int, section: str = None, lang: str = None):
 def get_drama_state(chat_id: int) -> dict:
     return DRAMA_SEARCH_STATE.get(chat_id, {"section": "all", "lang": "all"})
 
+def pick_drama_title(s: dict) -> str:
+    for k in ("title_ar", "parsed_title", "title_en"):
+        v = (s.get(k) or "").strip()
+        if v:
+            return v
+    return "بدون عنوان"
+
+
+def pick_drama_story(s: dict) -> str:
+    for k in ("story_ar", "story", "story_en"):
+        v = (s.get(k) or "").strip()
+        if v:
+            return v
+    return "لا يتوفر وصف حالياً."
+
+
+def toggle_franchise_sub(chat_id: int, franchise_id: int, is_drama: bool = False) -> bool:
+    cid = int(chat_id)
+    fid = int(franchise_id)
+
+    if is_drama:
+        existing = drama_get(
+            f"/drama_franchise_subscriptions?select=id&chat_id=eq.{cid}&franchise_id=eq.{fid}&limit=1"
+        )
+        if existing:
+            drama_delete(
+                f"/drama_franchise_subscriptions?chat_id=eq.{cid}&franchise_id=eq.{fid}"
+            )
+            return False
+
+        items = drama_get(f"/series_franchise_items?select=id&franchise_id=eq.{fid}")
+        drama_post(
+            "/drama_franchise_subscriptions?on_conflict=chat_id,franchise_id",
+            {
+                "chat_id": cid,
+                "franchise_id": fid,
+                "last_known_count": len(items),
+            },
+        )
+        return True
+
+    existing = sb_get(
+        f"/franchise_subscriptions?select=id&chat_id=eq.{cid}&franchise_id=eq.{fid}&limit=1"
+    )
+    if existing:
+        sb_delete(f"/franchise_subscriptions?chat_id=eq.{cid}&franchise_id=eq.{fid}")
+        return False
+
+    items = sb_get(f"/franchise_items?select=id&franchise_id=eq.{fid}")
+    sb_post(
+        "/franchise_subscriptions?on_conflict=chat_id,franchise_id",
+        {
+            "chat_id": cid,
+            "franchise_id": fid,
+            "last_known_count": len(items),
+        },
+    )
+    return True
+
+
+def notify_franchise_subscribers(is_drama: bool = False) -> int:
+    notified = 0
+
+    if is_drama:
+        subs = drama_get(
+            "/drama_franchise_subscriptions?select=id,chat_id,franchise_id,last_known_count&limit=500"
+        )
+        for sub in subs:
+            fid = int(sub["franchise_id"])
+            items = drama_get(f"/series_franchise_items?select=id&franchise_id=eq.{fid}")
+            cur_cnt = len(items)
+            prev_cnt = int(sub.get("last_known_count") or 0)
+            if cur_cnt <= prev_cnt:
+                continue
+
+            frs = drama_get(f"/series_franchises?select=title&id=eq.{fid}&limit=1")
+            title = frs[0].get("title") if frs else f"#{fid}"
+            url = f"{WEBAPP_BASE_URL}/franchise.html?source=drama&id={fid}"
+
+            send_message(
+                sub["chat_id"],
+                f"🗂 <b>تمت إضافة عمل جديد إلى السلسلة:</b>\n<b>{esc(title)}</b>",
+                reply_markup={
+                    "inline_keyboard": [
+                        [{"text": "🎬 فتح السلسلة", "web_app": {"url": url}}]
+                    ]
+                },
+            )
+            drama_patch(
+                f"/drama_franchise_subscriptions?id=eq.{int(sub['id'])}",
+                {"last_known_count": cur_cnt},
+            )
+            notified += 1
+        return notified
+
+    subs = sb_get(
+        "/franchise_subscriptions?select=id,chat_id,franchise_id,last_known_count&limit=500"
+    )
+    for sub in subs:
+        fid = int(sub["franchise_id"])
+        items = sb_get(f"/franchise_items?select=id&franchise_id=eq.{fid}")
+        cur_cnt = len(items)
+        prev_cnt = int(sub.get("last_known_count") or 0)
+        if cur_cnt <= prev_cnt:
+            continue
+
+        frs = sb_get(f"/franchises?select=title&id=eq.{fid}&limit=1")
+        title = frs[0].get("title") if frs else f"#{fid}"
+        url = f"{WEBAPP_BASE_URL}/franchise.html?id={fid}"
+
+        send_message(
+            sub["chat_id"],
+            f"🗂 <b>تمت إضافة عمل جديد إلى السلسلة:</b>\n<b>{esc(title)}</b>",
+            reply_markup={
+                "inline_keyboard": [
+                    [{"text": "🎬 فتح السلسلة", "web_app": {"url": url}}]
+                ]
+            },
+        )
+        sb_patch(
+            f"/franchise_subscriptions?id=eq.{int(sub['id'])}",
+            {"last_known_count": cur_cnt},
+        )
+        notified += 1
+
+    return notified
 
 def normalize_ep_lang(raw_lang: str) -> str:
     val = (raw_lang or "").strip().lower()
@@ -643,6 +801,10 @@ def show_drama_hub(chat_id: int, message_id: int = None):
     keyboard = {
         "inline_keyboard": [
             [
+                {"text": "🎲 اقتراح مسلسل", "callback_data": "drm_random"},
+                {"text": "🆕 آخر المسلسلات المضافة", "callback_data": "drm_list_all_all_0"},
+            ],
+            [
                 {"text": "🇸🇦 عربي", "callback_data": "drm_sec_ar"},
                 {"text": "🇮🇳 هندي", "callback_data": "drm_sec_hi"},
                 {"text": "🇹🇷 تركي", "callback_data": "drm_sec_tr"},
@@ -662,7 +824,7 @@ def show_drama_hub(chat_id: int, message_id: int = None):
     send_message(
         chat_id,
         "📺 <b>قسم المسلسلات (عربي • هندي • تركي)</b>\n\n"
-        "اختر القسم، ثم حدد النسخة (<b>مترجم</b> أو <b>مدبلج</b>) للبحث أو التصفح أو المتابعة.",
+        "اختر اقتراحاً عشوائياً، أو تصفح الأحدث، أو حدد القسم والنسخة.",
         reply_markup=keyboard,
         message_id=message_id,
     )
@@ -757,15 +919,14 @@ def run_drama_search(chat_id: int, query: str, section: str = "all", lang_code: 
     for tok in tokens:
         q = quote(f"*{tok}*")
         found = drama_get(
-            f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
-            f"&or=(title_en.ilike.{q},parsed_title.ilike.{q},title_ar.ilike.{q}){sec_qs}&order=id.desc&limit=30"
+            f"/series?select=id,title_ar,parsed_title,title_en,release_year,rate,tmdb_rating,section_type"
+            f"&or=(title_ar.ilike.{q},parsed_title.ilike.{q},title_en.ilike.{q}){sec_qs}&order=id.desc&limit=30"
         )
         for r in found:
             if r["id"] not in seen_ids:
                 seen_ids.add(r["id"])
                 rows.append(r)
 
-    # بناء عناصر منفصلة للمترجم والمدبلج لو نفس المسلسل له نسختان
     entries = []
     for r in rows:
         sid = int(r["id"])
@@ -797,7 +958,7 @@ def run_drama_search(chat_id: int, query: str, section: str = "all", lang_code: 
     for en in page_entries:
         r = en["series"]
         lv = en["lang"]
-        title = pick_english_title(r, kind="series")
+        title = pick_drama_title(r)
         yr = str(r.get("release_year") or "")[:4]
         tag = f" [{lv}]" if lv in ("مترجم", "مدبلج") else ""
         label = f"📺 {title}{tag}" + (f" ({yr})" if yr else "")
@@ -831,7 +992,7 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
         return
 
     s = rows[0]
-    title_en = pick_english_title(s, kind="series")
+    title = pick_drama_title(s)
     variant_ar = _lang_code_to_ar(lang_code)
     sub_key = variant_ar if variant_ar in ("مترجم", "مدبلج") else "الكل"
     subscribed = is_drama_subscribed(chat_id, int(series_id), sub_key)
@@ -842,7 +1003,7 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
     eps = drama_get(eps_query)
     seasons = sorted(list({e["season_number"] for e in eps if e.get("season_number") is not None}))
 
-    lines = [f"📺 <b>{esc(title_en)}</b>"]
+    lines = [f"📺 <b>{esc(title)}</b>"]
     if variant_ar in ("مترجم", "مدبلج"):
         lines.append(f"🎙 النسخة: <b>{esc(variant_ar)}</b>")
     if s.get("section_type"):
@@ -851,7 +1012,7 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
         lines.append(f"📅 السنة: <b>{esc(s['release_year'])}</b>")
     if s.get("rate") or s.get("tmdb_rating"):
         lines.append(f"⭐ التقييم: <b>{esc(s.get('rate') or s.get('tmdb_rating'))}</b>")
-    story = pick_basic_or_tmdb(s, ["story"], ["story_ar", "story_en"], "لا يتوفر وصف حالياً.")
+    story = pick_drama_story(s)
     lines.append(f"\n📝 <b>الوصف:</b>\n{esc(story)}")
 
     buttons = []
@@ -879,7 +1040,7 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
         send_photo(chat_id, poster, "\n".join(lines), reply_markup={"inline_keyboard": buttons})
     else:
         send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": buttons}, message_id=message_id)
-
+        
 # ==========================================
 # الاستعلامات والبحث
 # ==========================================
@@ -1298,15 +1459,21 @@ def show_franchises_menu(chat_id: int, page: int = 0, message_id: int = None):
         )
         return
 
+    sub_ids = get_user_franchise_sub_ids(chat_id, is_drama=False)
     buttons = []
     for f in chunk:
-        fid = f["id"]
+        fid = int(f["id"])
         title = (f.get("title") or "سلسلة").strip()
+        is_sub = fid in sub_ids
         buttons.append([
             {
-                "text": f"🎬 {title}",
+                "text": f"🎬 {title[:26]}",
                 "web_app": {"url": f"{WEBAPP_BASE_URL}/franchise.html?id={fid}"},
-            }
+            },
+            {
+                "text": "🔕 إلغاء" if is_sub else "🔔 متابعة",
+                "callback_data": f"frsub_{fid}_{page}",
+            },
         ])
 
     nav = []
@@ -1320,7 +1487,7 @@ def show_franchises_menu(chat_id: int, page: int = 0, message_id: int = None):
     buttons.append([{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}])
     send_message(
         chat_id,
-        f"🗂 <b>سلاسل الأفلام والمسلسلات</b> — صفحة <b>{page + 1}</b>\nاضغط على أي سلسلة لفتح التايم لاين التفاعلي:",
+        f"🗂 <b>سلاسل الأفلام والمسلسلات</b> — صفحة <b>{page + 1}</b>\nاضغط على أي سلسلة لفتح التايم لاين التفاعلي أو تابعها ليصلك جديدها:",
         reply_markup={"inline_keyboard": buttons},
         message_id=message_id,
     )
@@ -2504,13 +2671,65 @@ def handle_update(update: dict):
                     message_id=message_id,
                 )
                 return
+        
+            sub_ids = get_user_franchise_sub_ids(chat_id, is_drama=True)
+            buttons = []
+            for f in chunk:
+                fid = int(f["id"])
+                title = (f.get("title") or "سلسلة").strip()
+                is_sub = fid in sub_ids
+                buttons.append([
+                    {
+                        "text": f"🎬 {title[:26]}",
+                        "web_app": {"url": f"{WEBAPP_BASE_URL}/franchise.html?source=drama&id={fid}"},
+                    },
+                    {
+                        "text": "🔕 إلغاء" if is_sub else "🔔 متابعة",
+                        "callback_data": f"drm_frsub_{fid}_{pg}",
+                    },
+                ])
+        
+            nav = []
+            if pg > 0:
+                nav.append({"text": "⬅️ السابق", "callback_data": f"drm_fr_{pg - 1}"})
+            if has_more:
+                nav.append({"text": "التالي ➡️", "callback_data": f"drm_fr_{pg + 1}"})
+            if nav:
+                buttons.append(nav)
+            buttons.append([{"text": "🔙 رجوع", "callback_data": "drm_hub"}])
+        
+            send_message(
+                chat_id,
+                f"🗂 <b>سلاسل المسلسلات</b> — صفحة <b>{pg + 1}</b>:",
+                reply_markup={"inline_keyboard": buttons},
+                message_id=message_id,
+            )
 
+        elif data.startswith("drm_frsub_"):
+            parts = data.split("_")
+            fid = int(parts[2])
+            pg = int(parts[3]) if len(parts) > 3 else 0
+            now_sub = toggle_franchise_sub(chat_id, fid, is_drama=True)
+            answer_callback(cb_id, "تمت متابعة السلسلة 🔔" if now_sub else "تم إلغاء متابعة السلسلة 🔕")
+        
+            offset = max(0, pg) * PAGE_SIZE
+            frs = drama_get(
+                f"/series_franchises?select=id,title&is_active=eq.true"
+                f"&order=sort_order.asc,id.desc&offset={offset}&limit={PAGE_SIZE + 1}"
+            )
+            has_more = len(frs) > PAGE_SIZE
+            chunk = frs[:PAGE_SIZE]
+            sub_ids = get_user_franchise_sub_ids(chat_id, is_drama=True)
             buttons = [
                 [
                     {
-                        "text": f"🎬 {f.get('title') or 'سلسلة'}",
-                        "web_app": {"url": f"{WEBAPP_BASE_URL}/franchise.html?source=drama&id={f['id']}"},
-                    }
+                        "text": f"🎬 {(f.get('title') or 'سلسلة').strip()[:26]}",
+                        "web_app": {"url": f"{WEBAPP_BASE_URL}/franchise.html?source=drama&id={int(f['id'])}"},
+                    },
+                    {
+                        "text": "🔕 إلغاء" if int(f["id"]) in sub_ids else "🔔 متابعة",
+                        "callback_data": f"drm_frsub_{int(f['id'])}_{pg}",
+                    },
                 ]
                 for f in chunk
             ]
@@ -2522,13 +2741,54 @@ def handle_update(update: dict):
             if nav:
                 buttons.append(nav)
             buttons.append([{"text": "🔙 رجوع", "callback_data": "drm_hub"}])
-
-            send_message(
-                chat_id,
-                f"🗂 <b>سلاسل المسلسلات</b> — صفحة <b>{pg + 1}</b>:",
-                reply_markup={"inline_keyboard": buttons},
-                message_id=message_id,
+            edit_message_reply_markup(chat_id, message_id, {"inline_keyboard": buttons})
+        
+        elif data.startswith("frsub_"):
+            parts = data.split("_")
+            fid = int(parts[1])
+            pg = int(parts[2]) if len(parts) > 2 else 0
+            now_sub = toggle_franchise_sub(chat_id, fid, is_drama=False)
+            answer_callback(cb_id, "تمت متابعة السلسلة 🔔" if now_sub else "تم إلغاء متابعة السلسلة 🔕")
+        
+            offset = max(0, pg) * PAGE_SIZE
+            rows = sb_get(
+                f"/franchises?select=id,title&is_active=eq.true"
+                f"&order=sort_order.asc,id.desc&offset={offset}&limit={PAGE_SIZE + 1}"
             )
+            has_more = len(rows) > PAGE_SIZE
+            chunk = rows[:PAGE_SIZE]
+            sub_ids = get_user_franchise_sub_ids(chat_id, is_drama=False)
+            buttons = [
+                [
+                    {
+                        "text": f"🎬 {(f.get('title') or 'سلسلة').strip()[:26]}",
+                        "web_app": {"url": f"{WEBAPP_BASE_URL}/franchise.html?id={int(f['id'])}"},
+                    },
+                    {
+                        "text": "🔕 إلغاء" if int(f["id"]) in sub_ids else "🔔 متابعة",
+                        "callback_data": f"frsub_{int(f['id'])}_{pg}",
+                    },
+                ]
+                for f in chunk
+            ]
+            nav = []
+            if pg > 0:
+                nav.append({"text": "⬅️ السابق", "callback_data": f"franchises_{pg - 1}"})
+            if has_more:
+                nav.append({"text": "التالي ➡️", "callback_data": f"franchises_{pg + 1}"})
+            if nav:
+                buttons.append(nav)
+            buttons.append([{"text": "🔙 رجوع للقائمة الرئيسية", "callback_data": "home"}])
+            edit_message_reply_markup(chat_id, message_id, {"inline_keyboard": buttons})
+        
+        elif data == "drm_random":
+            answer_callback(cb_id)
+            rows = drama_get("/series?select=id&order=id.desc&limit=80")
+            if not rows:
+                send_message(chat_id, "😕 لا توجد مسلسلات متاحة حالياً.", message_id=message_id)
+                return
+            pick = random.choice(rows)
+            send_drama_series_card(chat_id, int(pick["id"]), lang_code="all")
         
         elif data.startswith("pub_yes_") or data.startswith("pub_no_"):
             if not is_admin(chat_id):
