@@ -238,6 +238,78 @@ def list_media(table: str, q: str = "", filter_mode: str = "", page: int = 0, li
             total = 0
     return (data if isinstance(data, list) else []), total
 
+def notify_drama_franchise_subscribers(franchise_id: int, added_series_id: int = None, lang_variant: str = None) -> dict:
+    fid = int(franchise_id)
+    if not TG_API or not DRAMA_REST:
+        return {"sent": 0, "failed": 0, "total": 0, "reason": "missing_config"}
+
+    subs = drama_admin_get(
+        f"/drama_franchise_subscriptions?select=id,chat_id,last_known_count&franchise_id=eq.{fid}&limit=1000"
+    )
+    items = drama_admin_get(f"/series_franchise_items?select=id,series_id&franchise_id=eq.{fid}")
+    cur_count = len(items)
+
+    frs_rows = drama_admin_get(f"/series_franchises?select=title&id=eq.{fid}&limit=1")
+    franchise_title = (frs_rows[0].get("title") if frs_rows else None) or f"#{fid}"
+
+    series_label = ""
+    if added_series_id:
+        s_rows = drama_admin_get(
+            f"/series?select=parsed_title,title_ar,title_en&id=eq.{int(added_series_id)}&limit=1"
+        )
+        if s_rows:
+            s = s_rows[0]
+            series_label = s.get("parsed_title") or s.get("title_ar") or s.get("title_en") or f"#{added_series_id}"
+
+    webapp_base = os.environ.get("WEBAPP_BASE_URL", "https://popcorn-telegram-bot.vercel.app").rstrip("/")
+    franchise_url = f"{webapp_base}/franchise.html?source=drama&id={fid}"
+
+    lines = [f"🗂 <b>تمت إضافة مسلسل جديد إلى السلسلة:</b>", f"<b>{franchise_title}</b>"]
+    if series_label:
+        lines.append(f"📺 المسلسل: <b>{series_label}</b>")
+    if lang_variant:
+        lines.append(f"🎙 النسخة: <b>{lang_variant}</b>")
+    text = "\n".join(lines)
+
+    chat_ids = []
+    seen = set()
+    for sub in subs:
+        cid = sub.get("chat_id")
+        if cid and int(cid) not in seen:
+            seen.add(int(cid))
+            chat_ids.append(int(cid))
+
+    sent = 0
+    failed = 0
+    for cid in chat_ids:
+        res, status, _ = http_req(
+            "POST",
+            f"{TG_API}/sendMessage",
+            payload={
+                "chat_id": cid,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+                "reply_markup": {
+                    "inline_keyboard": [
+                        [{"text": "🎬 فتح السلسلة", "web_app": {"url": franchise_url}}]
+                    ]
+                },
+            },
+        )
+        if isinstance(res, dict) and res.get("ok"):
+            sent += 1
+        else:
+            failed += 1
+
+    # مزامنة عدّاد المتابعة حتى لا يرسل الفحص الدوري إشعاراً مكرراً لنفس الإضافة
+    drama_admin_patch(
+        f"/drama_franchise_subscriptions?franchise_id=eq.{fid}",
+        {"last_known_count": cur_count},
+    )
+
+    return {"sent": sent, "failed": failed, "total": len(chat_ids), "count": cur_count}
+
 
 def send_broadcast(text: str, target: str = "all", limit: int = 200):
     if not TG_API or not text.strip():
@@ -574,6 +646,7 @@ class handler(BaseHTTPRequestHandler):
             ok_res = status in (200, 201)
             self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
 
+
         elif action == "drama_franchise_add_item":
             fid = int(body.get("franchise_id") or 0)
             sid = int(body.get("series_id") or 0)
@@ -592,8 +665,18 @@ class handler(BaseHTTPRequestHandler):
                 },
             )
             ok_res = status in (200, 201)
-            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
-
+            notify_res = None
+            if ok_res:
+                notify_res = notify_drama_franchise_subscribers(
+                    franchise_id=fid,
+                    added_series_id=sid,
+                    lang_variant=lang_variant,
+                )
+            self._send_json(
+                200 if ok_res else status,
+                {"ok": ok_res, "status": status, "result": res, "notify": notify_res},
+            )
+        
         elif action == "drama_franchise_delete_item":
             item_id = int(body.get("id") or 0)
             if not item_id:
