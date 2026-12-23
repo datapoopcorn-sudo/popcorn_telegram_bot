@@ -596,6 +596,28 @@ def drama_delete(path: str):
     )
 
 
+def sb_delete(path: str):
+    if not SUPABASE_REST or not SUPABASE_API_KEY:
+        return None
+    return http_json_request(
+        "DELETE",
+        f"{SUPABASE_REST}{path}",
+        extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+    )
+
+def edit_message_reply_markup(chat_id: int, message_id: int, reply_markup: dict):
+    if not chat_id or not message_id:
+        return None
+    return tg_post(
+        "editMessageReplyMarkup",
+        {
+            "chat_id": int(chat_id),
+            "message_id": int(message_id),
+            "reply_markup": reply_markup,
+        },
+    )
+
+
 def set_drama_state(chat_id: int, section: str = None, lang: str = None):
     cur = DRAMA_SEARCH_STATE.get(chat_id, {"section": "all", "lang": "all"})
     if section is not None:
@@ -901,10 +923,21 @@ def fetch_drama_list(section: str, lang_code: str, page: int = 0, limit: int = P
         has_more = (offset + limit) < len(ordered)
         return [{"series": r, "lang": target_lang} for r in page_rows], has_more
 
-    rows = drama_get(
+    base_path = (
         f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
-        f"?{sec_qs[1:] if sec_qs else ''}&order=id.desc&offset={offset}&limit={limit + 1}".replace("??", "?")
+        f"&order=id.desc&offset={offset}&limit={limit + 1}"
     )
+    if sec_qs:
+        base_path = (
+            f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
+            f"?{sec_qs[1:]}&order=id.desc&offset={offset}&limit={limit + 1}".replace("??", "&")
+        )
+        # الأفضل والأدق:
+        base_path = (
+            f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
+            f"{sec_qs}&order=id.desc&offset={offset}&limit={limit + 1}"
+        )
+    rows = drama_get(base_path)
     has_more = len(rows) > limit
     return [{"series": r, "lang": "الكل"} for r in rows[:limit]], has_more
 
@@ -1035,7 +1068,7 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
     ])
     buttons.append([{"text": "🔙 قسم المسلسلات", "callback_data": "drm_hub"}])
 
-    poster = pick_basic_or_tmdb(s, ["cover_url"], ["mdb_cover_url", "backdrop_url"], "")
+    poster = pick_basic_or_tmdb(s, ["mdb_cover_url", "cover_url"], ["backdrop_url"], "")
     if poster and str(poster).startswith("http") and message_id is None:
         send_photo(chat_id, poster, "\n".join(lines), reply_markup={"inline_keyboard": buttons})
     else:
