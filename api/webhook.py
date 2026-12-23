@@ -148,6 +148,28 @@ def tg_post(method: str, payload: dict):
         return None
     return http_json_request("POST", f"{TG_API}/{method}", payload=payload)
 
+
+def sb_post(path: str, payload: dict):
+    if not SUPABASE_REST or not SUPABASE_API_KEY:
+        return None
+    return http_json_request(
+        "POST",
+        f"{SUPABASE_REST}{path}",
+        payload=payload,
+        extra_headers=HEADERS_SB,
+    )
+
+
+def sb_patch(path: str, payload: dict):
+    if not SUPABASE_REST or not SUPABASE_API_KEY:
+        return None
+    return http_json_request(
+        "PATCH",
+        f"{SUPABASE_REST}{path}",
+        payload=payload,
+        extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+    )
+
 def send_message(
     chat_id: int,
     text: str,
