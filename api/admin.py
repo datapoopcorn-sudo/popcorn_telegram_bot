@@ -379,6 +379,49 @@ class handler(BaseHTTPRequestHandler):
             frs = drama_admin_get("/series_franchises?select=*&order=sort_order.asc,id.desc")
             items = drama_admin_get("/series_franchise_items?select=*&order=sort_order.asc,id.asc")
             self._send_json(200, {"ok": True, "franchises": frs, "items": items})
+
+        elif action == "drama_series_missing":
+            fmode = (qs.get("filter", ["all"])[0] or "all").strip().lower()
+            q = (qs.get("q", [""])[0] or "").strip()
+            page = max(0, int((qs.get("page", ["0"])[0] or "0")))
+            limit = min(50, max(5, int((qs.get("limit", ["20"])[0] or "20"))))
+            offset = page * limit
+
+            select_cols = (
+                "id,parsed_title,title_ar,title_en,release_year,section_type,"
+                "rate,tmdb_rating,story_ar,story_en,story,cover_url,mdb_cover_url,backdrop_url,logo_en_url"
+            )
+            filters = []
+            if q:
+                enc = quote(f"*{q}*")
+                filters.append(f"or=(title_en.ilike.{enc},parsed_title.ilike.{enc},title_ar.ilike.{enc})")
+
+            if fmode == "no_story":
+                filters.append("and=(story_ar.is.null,story.is.null,story_en.is.null)")
+            elif fmode == "en_story":
+                filters.append("and=(or(story_ar.is.null,story_ar.eq.),story_en.not.is.null)")
+            elif fmode == "no_cover":
+                filters.append("and=(or(cover_url.is.null,cover_url.eq.),or(mdb_cover_url.is.null,mdb_cover_url.eq.))")
+            elif fmode == "no_backdrop":
+                filters.append("or=(backdrop_url.is.null,backdrop_url.eq.)")
+
+            path = f"/series?select={select_cols}&order=id.desc&offset={offset}&limit={limit}"
+            if filters:
+                path += "&" + "&".join(filters)
+
+            data, status, cr = http_req(
+                "GET",
+                f"{DRAMA_REST}{path}",
+                extra_headers={**HEADERS_DRAMA, "Prefer": "count=exact"},
+            )
+            total = 0
+            if cr and "/" in cr:
+                try:
+                    total = int(cr.split("/")[1])
+                except Exception:
+                    total = 0
+            rows = data if status == 200 and isinstance(data, list) else []
+            self._send_json(200, {"ok": True, "rows": rows, "total": total, "page": page, "limit": limit})
         
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
@@ -540,6 +583,47 @@ class handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "id required"})
                 return
             res, status = drama_admin_delete(f"/series_franchise_items?id=eq.{item_id}")
+            ok_res = status in (200, 204)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "drama_series_update":
+            sid = int(body.get("id") or body.get("series_id") or 0)
+            fields = body.get("fields") or {}
+            if not sid or not isinstance(fields, dict):
+                self._send_json(400, {"ok": False, "error": "invalid parameters"})
+                return
+
+            allowed = {
+                "title_ar",
+                "title_en",
+                "parsed_title",
+                "story_ar",
+                "story_en",
+                "story",
+                "cover_url",
+                "mdb_cover_url",
+                "backdrop_url",
+                "logo_en_url",
+                "section_type",
+                "release_year",
+                "rate",
+            }
+            payload = {k: v for k, v in fields.items() if k in allowed and k != "id"}
+            if not payload:
+                self._send_json(400, {"ok": False, "error": "no valid fields"})
+                return
+
+            res, status = drama_admin_patch(f"/series?id=eq.{sid}", payload)
+            ok_res = status in (200, 204)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "drama_series_delete":
+            sid = int(body.get("id") or body.get("series_id") or 0)
+            if not sid:
+                self._send_json(400, {"ok": False, "error": "invalid series_id"})
+                return
+            drama_admin_delete(f"/episodes?series_id=eq.{sid}")
+            res, status = drama_admin_delete(f"/series?id=eq.{sid}")
             ok_res = status in (200, 204)
             self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
         
