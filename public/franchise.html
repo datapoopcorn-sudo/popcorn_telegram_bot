@@ -25,7 +25,6 @@
       scroll-behavior: smooth;
     }
 
-    /* Scroll Snap لعمل تجربة سينمائية شاشة كاملة لكل عمل */
     .timeline-container {
       height: 100dvh;
       overflow-y: scroll;
@@ -199,7 +198,6 @@
     }
     .watch-btn:hover { background: #ff1e29; transform: translateY(-2px); }
 
-    /* أيقونة علامة التعجب فوق */
     .info-fab {
       position: fixed;
       top: 16px;
@@ -221,7 +219,6 @@
       box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
     }
 
-    /* مؤشر التقدم الجانبي للتايم لاين */
     .timeline-dots {
       position: fixed;
       right: 12px;
@@ -245,7 +242,6 @@
       background: var(--accent);
     }
 
-    /* نص متحرك للـ Scroll لأسفل */
     .scroll-hint {
       position: fixed;
       bottom: 14px;
@@ -271,7 +267,6 @@
       50% { transform: translateX(-50%) translateY(6px); }
     }
 
-    /* Popup الرسالة */
     .modal-bg {
       position: fixed;
       inset: 0;
@@ -389,15 +384,23 @@
   const SUPABASE_URL = "https://lrpvtihqsrbigwzbrrcg.supabase.co";
   const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxycHZ0aWhxc3JiaWd3emJycmNnIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NzIzNDUwNCwiZXhwIjoyMTEyODEwNTA0fQ.F26lpKt00zPgZjtvFXLvjEw4brWgnXt0sthHe9zhv9g";
 
+  const DRAMA_URL = "https://ezbryqcjdxtrdldzicdr.supabase.co";
+  const DRAMA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6YnJ5cWNqZHh0cmRsZHppY2RyIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5Nzg1MDI1MywiZXhwIjoyMTEzNDI2MjUzfQ.Goq-y4tXOUvL7uUICDv8cvSv333FZfOoiSFoCcV9hHs";
+
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   if (tg) { tg.ready(); tg.expand(); }
 
-  const franchiseId = Number(new URLSearchParams(location.search).get("id") || 0);
+  const params = new URLSearchParams(location.search);
+  const franchiseId = Number(params.get("id") || 0);
+  const source = (params.get("source") || "main").toLowerCase(); // 'main' | 'drama'
+  const isDrama = source === "drama";
   let totalSlides = 0;
 
-  async function sbFetch(path) {
-    const r = await fetch(`${SUPABASE_URL}/rest/v1${path}`, {
-      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
+  async function fetchSource(path) {
+    const baseUrl = isDrama ? DRAMA_URL : SUPABASE_URL;
+    const apiKey = isDrama ? DRAMA_KEY : SUPABASE_KEY;
+    const r = await fetch(`${baseUrl}/rest/v1${path}`, {
+      headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}` }
     });
     if (!r.ok) return [];
     return r.json();
@@ -426,7 +429,10 @@
       return;
     }
 
-    const fRows = await sbFetch(`/franchises?id=eq.${franchiseId}&limit=1`);
+    const frTable = isDrama ? "series_franchises" : "franchises";
+    const itemsTable = isDrama ? "series_franchise_items" : "franchise_items";
+
+    const fRows = await fetchSource(`/${frTable}?id=eq.${franchiseId}&limit=1`);
     if (!fRows.length) {
       container.innerHTML = `<div class="loading">السلسلة غير موجودة</div>`;
       return;
@@ -434,15 +440,14 @@
     const franchise = fRows[0];
     document.title = `${franchise.title} — فشار`;
 
-    // إظهار زر علامة التعجب فقط لو فيه نص رسالة
     if (franchise.note && String(franchise.note).trim() !== "") {
       document.getElementById("noteTitle").textContent = franchise.title;
       document.getElementById("noteText").textContent = franchise.note.trim();
       document.getElementById("infoFab").style.display = "flex";
     }
 
-    const items = await sbFetch(
-      `/franchise_items?franchise_id=eq.${franchiseId}&order=sort_order.asc,id.asc&limit=100`
+    const items = await fetchSource(
+      `/${itemsTable}?franchise_id=eq.${franchiseId}&order=sort_order.asc,id.asc&limit=100`
     );
     if (!items.length) {
       container.innerHTML = `<div class="loading">لا توجد أعمال مضافة لهذه السلسلة بعد</div>`;
@@ -451,12 +456,38 @@
 
     const hydrated = [];
     for (const it of items) {
-      if (it.media_type === "movie") {
-        const rows = await sbFetch(`/movies?id=eq.${it.media_id}&limit=1`);
-        if (rows.length) hydrated.push({ kind: "movie", data: rows[0] });
+      if (isDrama) {
+        const rows = await fetchSource(`/series?id=eq.${it.series_id}&limit=1`);
+        if (rows.length) {
+          const langVar = (it.lang_variant || "الكل").trim();
+          const langCode = langVar === "مدبلج" ? "dub" : (langVar === "مترجم" ? "sub" : "all");
+          hydrated.push({
+            kind: "series",
+            data: rows[0],
+            badgeLabel: langVar !== "الكل" ? `مسلسل • ${langVar}` : "مسلسل",
+            watchUrl: `watch.html?type=drama_series&id=${rows[0].id}&lang=${langCode}`,
+          });
+        }
+      } else if (it.media_type === "movie") {
+        const rows = await fetchSource(`/movies?id=eq.${it.media_id}&limit=1`);
+        if (rows.length) {
+          hydrated.push({
+            kind: "movie",
+            data: rows[0],
+            badgeLabel: "فيلم",
+            watchUrl: `watch.html?type=movie&id=${rows[0].id}`,
+          });
+        }
       } else {
-        const rows = await sbFetch(`/series?id=eq.${it.media_id}&limit=1`);
-        if (rows.length) hydrated.push({ kind: "series", data: rows[0] });
+        const rows = await fetchSource(`/series?id=eq.${it.media_id}&limit=1`);
+        if (rows.length) {
+          hydrated.push({
+            kind: "series",
+            data: rows[0],
+            badgeLabel: "مسلسل",
+            watchUrl: `watch.html?type=series&id=${rows[0].id}`,
+          });
+        }
       }
     }
 
@@ -469,7 +500,7 @@
       const isMovie = entry.kind === "movie";
       const title = isMovie
         ? (m.title_en || m.scraped_title || "Untitled")
-        : (m.title_en || m.parsed_title || "Untitled");
+        : (m.title_en || m.parsed_title || m.title_ar || "Untitled");
       const year = String(m.year || m.scraped_year || m.release_year || m.release_date || "").slice(0, 4);
       const rate = m.rate || m.tmdb_rating || "";
       const backdrop = m.backdrop_url || m.cover_url || m.mdb_cover_url || "";
@@ -478,7 +509,6 @@
         : (m.logo_en_url || m.logo_ar_url || m.logo_url || "");
       const story = m.story || m.story_ar || m.story_en || "لا يتوفر وصف حالياً.";
       const cast3 = extractTop3Cast(m.cast_members);
-      const watchUrl = `watch.html?type=${entry.kind}&id=${m.id}`;
 
       dotsEl.innerHTML += `<div class="dot ${idx === 0 ? 'active' : ''}" onclick="scrollToSlide(${idx})"></div>`;
 
@@ -488,7 +518,7 @@
           <div class="slide-overlay"></div>
           <div class="slide-content">
             <div class="brand-side">
-              <span class="order-pill">#${idx + 1} • ${isMovie ? "فيلم" : "مسلسل"}</span>
+              <span class="order-pill">#${idx + 1} • ${esc(entry.badgeLabel)}</span>
               ${logo
                 ? `<img class="logo-img" src="${esc(logo)}" alt="${esc(title)}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><h2 class="title-text" style="display:none;">${esc(title)}</h2>`
                 : `<h2 class="title-text">${esc(title)}</h2>`
@@ -503,38 +533,13 @@
             <div class="info-card">
               <p class="story">${esc(story)}</p>
               ${cast3.length ? `<div class="cast-row">${cast3.map(n => `<span class="cast-tag"> ${esc(n)}</span>`).join("")}</div>` : ""}
-              <a class="watch-btn" href="${watchUrl}"> مشاهدة الآن</a>
+              <a class="watch-btn" href="${entry.watchUrl}"> مشاهدة الآن</a>
               <button type="button" class="hide-btn"> إخفاء التفاصيل</button>
             </div>
           </div>
         </section>
       `;
     }).join("");
-
-    function setSlideCleanMode(idx, hidden) {
-    const slide = document.querySelector(`.slide[data-idx="${idx}"]`);
-    if (!slide) return;
-    slide.classList.toggle("details-hidden", hidden);
-    document.body.classList.toggle("clean-mode", hidden);
-  }
-
-  container.addEventListener("click", (e) => {
-    const hideBtn = e.target.closest(".hide-btn");
-    if (hideBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      const slide = hideBtn.closest(".slide");
-      if (slide) {
-        setSlideCleanMode(Number(slide.dataset.idx), true);
-      }
-      return;
-    }
-
-    const slide = e.target.closest(".slide");
-    if (slide && slide.classList.contains("details-hidden")) {
-      setSlideCleanMode(Number(slide.dataset.idx), false);
-    }
-  });
 
     setupObserver();
   }
@@ -565,31 +570,31 @@
     slides.forEach(s => obs.observe(s));
   }
 
-  init();
-
   (function bindCleanMode() {
-  const timeline = document.getElementById("timeline");
-  if (!timeline) return;
+    const timeline = document.getElementById("timeline");
+    if (!timeline) return;
 
-  timeline.addEventListener("click", (e) => {
-    const hideBtn = e.target.closest(".hide-btn");
-    if (hideBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      const slide = hideBtn.closest(".slide");
-      if (!slide) return;
-      slide.classList.add("details-hidden");
-      document.body.classList.add("clean-mode");
-      return;
-    }
+    timeline.addEventListener("click", (e) => {
+      const hideBtn = e.target.closest(".hide-btn");
+      if (hideBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const slide = hideBtn.closest(".slide");
+        if (!slide) return;
+        slide.classList.add("details-hidden");
+        document.body.classList.add("clean-mode");
+        return;
+      }
 
-    const slide = e.target.closest(".slide");
-    if (slide && slide.classList.contains("details-hidden")) {
-      slide.classList.remove("details-hidden");
-      document.body.classList.remove("clean-mode");
-    }
-  });
-})();
+      const slide = e.target.closest(".slide");
+      if (slide && slide.classList.contains("details-hidden")) {
+        slide.classList.remove("details-hidden");
+        document.body.classList.remove("clean-mode");
+      }
+    });
+  })();
+
+  init();
 </script>
 </body>
 </html>
