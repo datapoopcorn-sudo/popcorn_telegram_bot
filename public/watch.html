@@ -780,6 +780,18 @@
         langFilter === "dub" ? "مدبلج" :
         normalizeDramaLangLabel(langFilter);
 
+      
+      
+      if (isDramaMode && (targetLangLabel === "مترجم" || targetLangLabel === "مدبلج")) {
+        const byLang = eps.filter((e) => normalizeDramaLangLabel(e.language) === targetLangLabel);
+        if (byLang.length) filteredEps = byLang;
+      }
+
+      if (!filteredEps.length) {
+        section.style.display = "none";
+        return;
+      }
+
       if (isDramaMode && !currentEpisodeId && currentItem && currentItem._kind === "series") {
         const firstEpId = filteredEps[0].id;
         const fullEpRows = await dramaFetch(`/episodes?select=id,download_links&id=eq.${firstEpId}&limit=1`);
@@ -794,16 +806,6 @@
             renderHeroAndDetails();
           }
         }
-      }
-      
-      if (isDramaMode && (targetLangLabel === "مترجم" || targetLangLabel === "مدبلج")) {
-        const byLang = eps.filter((e) => normalizeDramaLangLabel(e.language) === targetLangLabel);
-        if (byLang.length) filteredEps = byLang;
-      }
-
-      if (!filteredEps.length) {
-        section.style.display = "none";
-        return;
       }
 
       seriesEpisodesCache = filteredEps;
