@@ -780,6 +780,22 @@
         langFilter === "dub" ? "مدبلج" :
         normalizeDramaLangLabel(langFilter);
 
+      if (isDramaMode && !currentEpisodeId && currentItem && currentItem._kind === "series") {
+        const firstEpId = filteredEps[0].id;
+        const fullEpRows = await dramaFetch(`/episodes?select=id,download_links&id=eq.${firstEpId}&limit=1`);
+        const firstEp = fullEpRows[0];
+        if (firstEp && firstEp.download_links) {
+          let links = firstEp.download_links;
+          if (typeof links === "string") {
+            try { links = JSON.parse(links); } catch { links = []; }
+          }
+          if (Array.isArray(links) && links.length) {
+            currentItem._dramaLinks = links;
+            renderHeroAndDetails();
+          }
+        }
+      }
+      
       if (isDramaMode && (targetLangLabel === "مترجم" || targetLangLabel === "مدبلج")) {
         const byLang = eps.filter((e) => normalizeDramaLangLabel(e.language) === targetLangLabel);
         if (byLang.length) filteredEps = byLang;
@@ -900,8 +916,8 @@
           _titleEn: `${dramaTitle} — S${ep.season_number}E${ep.episode_number}${epLang ? ` [${epLang}]` : ""}`,
           _storyAr: ep.ajax_preview || series.story_ar || series.story || series.story_en || "لا يتوفر وصف حالياً.",
           _categoryAr: pickBasicOrTmdb(series, ["category"], ["genres"], "غير محدد"),
-          _backdrop: ep.poster_url || pickBasicOrTmdb(series, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
-          _logo: series.logo_en_url || series.logo_ar_url || series.logo_url || "",
+          _backdrop: ep.poster_url || pickBasicOrTmdb(series, ["backdrop_url", "mdb_cover_url", "cover_url"], [], ""),
+          _logo: series.logo_en_url || "",
           _rating: pickBasicOrTmdb(series, ["rate"], ["tmdb_rating"], ""),
           _year: pickBasicOrTmdb(series, ["release_year"], ["release_date"], ""),
           _runtime: pickBasicOrTmdb(series, [], ["episode_run_time"], ""),
@@ -922,8 +938,8 @@
           _titleEn: `${dramaTitle}${langLabel ? ` [${langLabel}]` : ""}`,
           _storyAr: s.story_ar || s.story || s.story_en || "لا يتوفر وصف حالياً.",
           _categoryAr: pickBasicOrTmdb(s, ["category"], ["genres"], "غير محدد"),
-          _backdrop: pickBasicOrTmdb(s, ["cover_url"], ["backdrop_url", "mdb_cover_url"], ""),
-          _logo: s.logo_en_url || s.logo_ar_url || s.logo_url || "",
+          _backdrop: pickBasicOrTmdb(s, ["backdrop_url", "mdb_cover_url", "cover_url"], [], ""),
+          _logo: s.logo_en_url || "",
           _rating: pickBasicOrTmdb(s, ["rate"], ["tmdb_rating"], ""),
           _year: pickBasicOrTmdb(s, ["release_year"], ["release_date"], ""),
           _runtime: pickBasicOrTmdb(s, [], ["episode_run_time"], ""),
@@ -1052,7 +1068,18 @@
       if (item.status) infoEntries.push(["الحالة", item.status]);
       if (item.number_of_seasons) infoEntries.push(["المواسم", item.number_of_seasons]);
       if (item.number_of_episodes) infoEntries.push(["الحلقات", item.number_of_episodes]);
-      if (item.networks) infoEntries.push(["الشبكة", Array.isArray(item.networks) ? item.networks.join(", ") : item.networks]);
+      if (item.networks) {
+        const netVal = Array.isArray(item.networks)
+          ? item.networks
+              .map((n) => (typeof n === "object" && n ? (n.name || "") : String(n || "")))
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .join("، ")
+          : typeof item.networks === "object"
+            ? (item.networks.name || "")
+            : String(item.networks).trim();
+        if (netVal) infoEntries.push(["الشبكة", netVal]);
+      }
 
       infoGrid.innerHTML = infoEntries
         .map(([label, val]) => `
