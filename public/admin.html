@@ -174,6 +174,24 @@
         <div class="table-wrap"><table id="topSubsTbl"></table></div>
       </div>
     </div>
+
+    <div class="panel">
+      <h3>🆕 آخر ما تم إضافته</h3>
+      <div class="grid-2">
+        <div>
+          <h4 style="margin:0 0 8px 0;color:var(--muted);">أفلام</h4>
+          <div class="table-wrap"><table id="latestMoviesTbl"></table></div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 8px 0;color:var(--muted);">مسلسلات</h4>
+          <div class="table-wrap"><table id="latestSeriesTbl"></table></div>
+        </div>
+        <div class="full">
+          <h4 style="margin:0 0 8px 0;color:var(--muted);">دراما (عربي/هندي/تركي)</h4>
+          <div class="table-wrap"><table id="latestDramaTbl"></table></div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- الأفلام -->
@@ -183,6 +201,7 @@
         <input type="text" id="movieSearch" placeholder="ابحث باسم الفيلم..." onkeydown="if(event.key==='Enter')loadMovies(0)" />
         <select id="movieFilter" onchange="loadMovies(0)">
           <option value="">الكل</option>
+<option value="no_tmdb">بدون TMDB</option>
           <option value="no_story">بدون وصف</option>
           <option value="no_cover">بدون بوستر</option>
           <option value="no_dl">بدون روابط تحميل</option>
@@ -202,6 +221,7 @@
         <input type="text" id="seriesSearch" placeholder="ابحث باسم المسلسل..." onkeydown="if(event.key==='Enter')loadSeries(0)" />
         <select id="seriesFilter" onchange="loadSeries(0)">
           <option value="">الكل</option>
+          <option value="no_tmdb">بدون TMDB</option>
           <option value="no_story">بدون وصف</option>
           <option value="no_cover">بدون بوستر</option>
         </select>
@@ -239,18 +259,18 @@
     <div class="panel" style="max-width:650px;">
       <h3>📢 إرسال إشعار جماعي عبر البوت</h3>
         <div class="field" style="margin-bottom:10px;">
-            <label>الفئة المستهدفة</label>
-            <select id="bcTarget" onchange="toggleBroadcastFranchise()">
-              <option value="all">جميع المستخدمين المسجلين</option>
-              <option value="subscribers">المشتركون في المتابعات فقط</option>
-              <option value="franchise">متابعو سلسلة معينة (أفلام/مسلسلات)</option>
-              <option value="drama_franchise">متابعو سلسلة دراما (عربي/هندي/تركي)</option>
-            </select>
-          </div>
-          <div class="field hidden" id="bcFranchiseWrap" style="margin-bottom:10px;">
-            <label>اختر السلسلة</label>
-            <select id="bcFranchiseId"></select>
-          </div>
+          <label>الفئة المستهدفة</label>
+          <select id="bcTarget" onchange="toggleBroadcastFranchiseSelect()">
+            <option value="all">جميع المستخدمين المسجلين</option>
+            <option value="subscribers">المشتركون في المتابعات فقط</option>
+            <option value="franchise">متابعو سلسلة أفلام/مسلسلات محددة</option>
+            <option value="drama_franchise">متابعو سلسلة دراما محددة</option>
+          </select>
+        </div>
+        <div class="field hidden" id="bcFranchiseWrap" style="margin-bottom:10px;">
+          <label>اختر السلسلة</label>
+          <select id="bcFranchiseId"></select>
+        </div>
         
       <div class="field" style="margin-bottom:10px;">
         <label>الحد الأقصى للإرسال في المرة الواحدة</label>
@@ -326,6 +346,19 @@
       <h3 id="modalTitle" style="margin:0;">تعديل</h3>
       <button class="btn btn-sm" onclick="closeModal()">✖ إغلاق</button>
     </div>
+    
+    <div id="tmdbBox" class="hidden" style="border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px;background:var(--card-2);">
+      <div class="toolbar" style="margin-bottom:8px;">
+        <input type="text" id="tmdbQuery" placeholder="ابحث في TMDB بالاسم..." onkeydown="if(event.key==='Enter')searchTmdb()" />
+        <select id="tmdbType">
+          <option value="movie">فيلم (movie)</option>
+          <option value="tv">مسلسل (tv)</option>
+        </select>
+        <button class="btn btn-sm btn-primary" type="button" onclick="searchTmdb()">بحث TMDB</button>
+      </div>
+      <div id="tmdbResults" style="max-height:220px;overflow-y:auto;"></div>
+    </div>
+    
     <div id="modalFields" class="form-grid"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
       <button class="btn" onclick="closeModal()">إلغاء</button>
@@ -550,6 +583,12 @@ async function loadDramaFranchises() {
   const box = document.getElementById("dramaFranchisesList");
   if (!res.ok) return;
 
+  const dramaSeriesMap = {};
+  (window._lastDramaRows || []).forEach(s => { dramaSeriesMap[s.id] = s; });
+  if (res.series_map) {
+    Object.assign(dramaSeriesMap, res.series_map);
+  }
+  
   const itemsByFr = {};
   (res.items || []).forEach(it => {
     itemsByFr[it.franchise_id] = itemsByFr[it.franchise_id] || [];
@@ -569,13 +608,21 @@ async function loadDramaFranchises() {
         <input id="fr_ord_${f.id}" type="number" placeholder="ترتيب" value="0" style="width:90px;" />
         <button class="btn btn-sm btn-primary" onclick="addDramaFranchiseItem(${f.id})">ربط مسلسل</button>
       </div>
+
       <ul style="margin:6px 0 0 0;padding-right:18px;">
-        ${(itemsByFr[f.id] || []).map(it => `
-          <li style="margin-bottom:4px;">
-            مسلسل #${it.series_id} — نسخة: <b>${esc(it.lang_variant || "الكل")}</b> (ترتيب ${it.sort_order})
-            <button class="btn btn-sm btn-danger" onclick="deleteDramaFranchiseItem(${it.id})">حذف</button>
-          </li>
-        `).join("")}
+        ${(itemsByFr[f.id] || []).map(it => {
+          const s = dramaSeriesMap[it.series_id] || {};
+          const sTitle = s.parsed_title || s.title_ar || s.title_en || `مسلسل #${it.series_id}`;
+          const sYear = s.release_year ? `(${s.release_year})` : "";
+          const ver = it.version_tag || it.lang_variant || "all";
+          return `
+            <li style="margin-bottom:4px;">
+              <b>${esc(sTitle)}</b> <small style="color:var(--muted);">${esc(sYear)}</small>
+              — نسخة: <b>${esc(ver)}</b> (ترتيب ${it.sort_order})
+              <button class="btn btn-sm btn-danger" onclick="deleteDramaFranchiseItem(${it.id})">حذف</button>
+            </li>
+          `;
+        }).join("")}
       </ul>
     </div>
   `).join("") || '<p style="color:var(--muted);">لا توجد سلاسل مسلسلات</p>';
@@ -781,8 +828,10 @@ async function deleteDramaFranchiseItem(id) {
       <span class="badge b-warn">أفلام بدون وصف: ${h.movies_no_story ?? 0}</span>
       <span class="badge b-warn">أفلام بدون بوستر: ${h.movies_no_cover ?? 0}</span>
       <span class="badge b-warn">أفلام بدون روابط تحميل: ${h.movies_no_dl ?? 0}</span>
+      <span class="badge b-warn">أفلام بدون TMDB: ${h.movies_no_tmdb ?? 0}</span>
       <span class="badge b-info">مسلسلات بدون وصف: ${h.series_no_story ?? 0}</span>
       <span class="badge b-info">مسلسلات بدون بوستر: ${h.series_no_cover ?? 0}</span>
+      <span class="badge b-info">مسلسلات بدون TMDB: ${h.series_no_tmdb ?? 0}</span>
     `;
     document.getElementById("topMoviesTbl").innerHTML =
       `<tr><th>الفيلم</th><th>التقييم</th><th>المشاهدات</th></tr>` +
@@ -793,6 +842,23 @@ async function deleteDramaFranchiseItem(id) {
       `<tr><th>العمل</th><th>النوع</th><th>المتابعين</th></tr>` +
       (d.top_subs || []).map(s =>
         `<tr><td>${esc(s.title)}</td><td>${s.media_type === "series" ? "مسلسل" : "فيلم"}</td><td>${s.count}</td></tr>`
+      ).join("");
+
+    const latest = d.latest || {};
+    document.getElementById("latestMoviesTbl").innerHTML =
+      `<tr><th>#</th><th>الاسم</th><th>السنة</th></tr>` +
+      (latest.movies || []).map(m =>
+        `<tr><td>${m.id}</td><td>${esc(m.title_en || m.scraped_title || "")}</td><td>${esc(m.year || "-")}</td></tr>`
+      ).join("");
+    document.getElementById("latestSeriesTbl").innerHTML =
+      `<tr><th>#</th><th>الاسم</th><th>السنة</th></tr>` +
+      (latest.series || []).map(s =>
+        `<tr><td>${s.id}</td><td>${esc(s.title_en || s.parsed_title || "")}</td><td>${esc(s.release_year || "-")}</td></tr>`
+      ).join("");
+    document.getElementById("latestDramaTbl").innerHTML =
+      `<tr><th>#</th><th>الاسم</th><th>السنة</th><th>القسم</th></tr>` +
+      (latest.drama || []).map(s =>
+        `<tr><td>${s.id}</td><td>${esc(s.parsed_title || s.title_ar || s.title_en || "")}</td><td>${esc(s.release_year || "-")}</td><td>${esc(s.section_type || "-")}</td></tr>`
       ).join("");
   }
 
@@ -921,12 +987,60 @@ async function deleteDramaFranchiseItem(id) {
     document.getElementById("editModal").classList.remove("open");
   }
 
+
+  function renderModalForm(defs, row) {
+    currentOriginalRow = { ...(row || {}) };
+
+    const tmdbBox = document.getElementById("tmdbBox");
+    const isEditMode = currentModal.mode === "update" || currentModal.mode === "drama_update";
+    if (tmdbBox) {
+      tmdbBox.classList.toggle("hidden", !isEditMode);
+      const tmdbQuery = document.getElementById("tmdbQuery");
+      const tmdbType = document.getElementById("tmdbType");
+      const tmdbResults = document.getElementById("tmdbResults");
+      if (tmdbQuery) {
+        tmdbQuery.value =
+          row?.parsed_title || row?.title_en || row?.scraped_title || row?.title_ar || "";
+      }
+      if (tmdbType) {
+        tmdbType.value = currentModal.table === "movies" ? "movie" : "tv";
+      }
+      if (tmdbResults) tmdbResults.innerHTML = "";
+    }
+
+    document.getElementById("modalFields").innerHTML = defs.map(([k, label, type]) => `
+      <div class="field ${type === "textarea" ? "full" : ""}">
+        <label>${label} (${k})</label>
+        ${type === "textarea"
+          ? `<textarea data-key="${k}" rows="3">${esc(row?.[k] ?? "")}</textarea>`
+          : `<input type="text" data-key="${k}" value="${esc(row?.[k] ?? "")}" />`}
+      </div>`).join("");
+  }
+
   async function saveModal() {
+    const isCreate = currentModal.mode === "create";
     const fields = {};
+
     document.querySelectorAll("#modalFields [data-key]").forEach(el => {
-      const val = el.value.trim();
-      fields[el.dataset.key] = val === "" ? null : val;
+      const key = el.dataset.key;
+      const newVal = el.value.trim() === "" ? null : el.value.trim();
+      const oldRaw = currentOriginalRow?.[key];
+      const oldVal = (oldRaw === undefined || oldRaw === null || String(oldRaw).trim() === "")
+        ? null
+        : String(oldRaw).trim();
+
+      if (isCreate) {
+        if (newVal !== null) fields[key] = newVal;
+      } else if (newVal !== oldVal) {
+        fields[key] = newVal;
+      }
     });
+
+    if (!isCreate && Object.keys(fields).length === 0) {
+      toast("لم يتم تعديل أي حقل");
+      closeModal();
+      return;
+    }
 
     const res = currentModal.mode === "drama_update"
       ? await apiPost({
@@ -940,7 +1054,7 @@ async function deleteDramaFranchiseItem(id) {
           id: currentModal.id,
           fields,
         });
-  
+
     if (res.ok) {
       toast("تم الحفظ بنجاح ✅");
       closeModal();
@@ -950,6 +1064,7 @@ async function deleteDramaFranchiseItem(id) {
     }
   }
 
+  
   async function delItem(table, id, afterFn) {
     if (!confirm(`متأكد إنك عاوز تحذف العنصر #${id}؟`)) return;
     const res = await apiPost({ action: "delete", table, id });
@@ -957,16 +1072,47 @@ async function deleteDramaFranchiseItem(id) {
     else toast("فشل الحذف ❌");
   }
 
+  async function toggleBroadcastFranchiseSelect() {
+    const target = document.getElementById("bcTarget").value;
+    const wrap = document.getElementById("bcFranchiseWrap");
+    const sel = document.getElementById("bcFranchiseId");
+    if (target !== "franchise" && target !== "drama_franchise") {
+      wrap.classList.add("hidden");
+      sel.innerHTML = "";
+      return;
+    }
+    wrap.classList.remove("hidden");
+    sel.innerHTML = '<option value="">جاري التحميل...</option>';
+
+    if (target === "franchise") {
+      const res = await apiGet("action=franchises");
+      sel.innerHTML = (res.rows || []).map(f =>
+        `<option value="${f.id}">#${f.id} — ${esc(f.title)}</option>`
+      ).join("");
+    } else {
+      const res = await apiGet("action=drama_franchises");
+      sel.innerHTML = (res.franchises || []).map(f =>
+        `<option value="${f.id}">#${f.id} — ${esc(f.title)}</option>`
+      ).join("");
+    }
+  }
+
   async function sendBroadcast() {
     const text = document.getElementById("bcText").value.trim();
     const target = document.getElementById("bcTarget").value;
+    const franchise_id = (target === "franchise" || target === "drama_franchise")
+      ? parseInt(document.getElementById("bcFranchiseId").value || "0", 10)
+      : null;
     const limit = parseInt(document.getElementById("bcLimit").value || "100", 10);
-    const franchise_id = parseInt(document.getElementById("bcFranchiseId")?.value || "0", 10);
-    
+
     if (!text) return toast("اكتب نص الرسالة أولاً");
+    if ((target === "franchise" || target === "drama_franchise") && !franchise_id) {
+      return toast("اختر السلسلة أولاً");
+    }
     if (!confirm("متأكد إنك عاوز تبعت الرسالة دي؟")) return;
+
     document.getElementById("bcResult").textContent = "جاري الإرسال...";
-    const res = await apiPost({ action: "broadcast", text, target, limit, franchise_id });
+    const res = await apiPost({ action: "broadcast", text, target, franchise_id, limit });
     if (res.ok) {
       const r = res.result;
       document.getElementById("bcResult").innerHTML =
@@ -988,6 +1134,52 @@ async function deleteDramaFranchiseItem(id) {
       }
     }).catch(() => {});
   }
+
+  let currentOriginalRow = {};
+
+  async function searchTmdb() {
+    const q = encodeURIComponent(document.getElementById("tmdbQuery").value.trim());
+    const type = document.getElementById("tmdbType").value;
+    const box = document.getElementById("tmdbResults");
+    if (!q) return toast("اكتب اسم للبحث في TMDB");
+    box.innerHTML = '<p style="color:var(--muted);font-size:12px;">جاري البحث...</p>';
+    const res = await apiGet(`action=tmdb_search&type=${type}&q=${q}`);
+    const list = res.results || [];
+    if (!list.length) {
+      box.innerHTML = '<p style="color:var(--muted);font-size:12px;">لا توجد نتائج</p>';
+      return;
+    }
+    window._tmdbResults = list;
+    box.innerHTML = list.map((r, i) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px;border-bottom:1px solid var(--border);font-size:12px;">
+        <div>
+          <b>${esc(r.title || r.original_title)}</b>
+          <span style="color:var(--muted);">(${esc((r.release_date || "").slice(0, 4) || "-")}) • ID: ${r.tmdb_id}</span>
+        </div>
+        <button class="btn btn-sm btn-primary" type="button" onclick="applyTmdbResult(${i})">تطبيق</button>
+      </div>
+    `).join("");
+  }
+
+  async function applyTmdbResult(index) {
+    const item = (window._tmdbResults || [])[index];
+    if (!item || !currentModal.id) return;
+    const target = currentModal.table === "drama_series" ? "drama_series" : currentModal.table;
+    const res = await apiPost({
+      action: "tmdb_apply",
+      target,
+      id: currentModal.id,
+      item,
+    });
+    if (res.ok) {
+      toast("تم تحديث بيانات TMDB ✅");
+      closeModal();
+      refreshCurrent();
+    } else {
+      toast("فشل تحديث بيانات TMDB ❌");
+    }
+  }
+  
 </script>
 </body>
 </html>
