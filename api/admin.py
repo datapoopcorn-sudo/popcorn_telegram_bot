@@ -37,6 +37,33 @@ HEADERS_DRAMA = {
     "Content-Type": "application/json",
     "Prefer": "return=representation",
 }
+TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "").strip()
+
+def tmdb_search_media(query: str, media_type: str = "movie") -> list:
+    q = (query or "").strip()
+    if not TMDB_API_KEY or not q:
+        return []
+    kind = "tv" if media_type == "tv" else "movie"
+    url = f"https://api.themoviedb.org/3/search/{kind}?api_key={quote(TMDB_API_KEY)}&language=ar-SA&query={quote(q)}"
+    data, status, _ = http_req("GET", url)
+    if status != 200 or not isinstance(data, dict):
+        return []
+    results = data.get("results") or []
+    out = []
+    for r in results[:10]:
+        poster = r.get("poster_path")
+        backdrop = r.get("backdrop_path")
+        out.append({
+            "tmdb_id": r.get("id"),
+            "title": r.get("title") or r.get("name") or "",
+            "original_title": r.get("original_title") or r.get("original_name") or "",
+            "release_date": r.get("release_date") or r.get("first_air_date") or "",
+            "overview": r.get("overview") or "",
+            "vote_average": r.get("vote_average"),
+            "poster_url": f"https://image.tmdb.org/t/p/w500{poster}" if poster else "",
+            "backdrop_url": f"https://image.tmdb.org/t/p/w1280{backdrop}" if backdrop else "",
+        })
+    return out
 
 def drama_admin_get(path: str):
     if not DRAMA_REST or not DRAMA_API_KEY:
@@ -164,6 +191,12 @@ def get_dashboard_stats():
         "/bot_users?select=chat_id,username,first_name,last_seen,search_mode&order=last_seen.desc.nullslast&limit=12"
     )
 
+    movies_no_tmdb = sb_count("movies", "tmdb_id.is.null")
+    series_no_tmdb = sb_count("series", "tmdb_id.is.null")
+    latest_movies = sb_get("/movies?select=id,title_en,scraped_title,year,created_at&order=id.desc&limit=5")
+    latest_series = sb_get("/series?select=id,title_en,parsed_title,release_year,created_at&order=id.desc&limit=5")
+    latest_drama = drama_admin_get("/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,created_at&order=id.desc&limit=5")
+
     # أكثر الأعمال متابعة
     subs_all = sb_get("/bot_subscriptions?select=media_type,media_key,title_en&limit=500")
     sub_counts = {}
@@ -189,6 +222,19 @@ def get_dashboard_stats():
             "movies_no_dl": movies_no_dl,
             "series_no_story": series_no_story,
             "series_no_cover": series_no_cover,
+            "movies_no_tmdb": movies_no_tmdb,
+            "series_no_tmdb": series_no_tmdb,
+            "latest_movies": latest_movies,
+            "latest_series": latest_series,
+            "latest_drama": latest_drama,
+        },
+        ,
+        "latest": {
+            "movies_no_tmdb": movies_no_tmdb,
+            "series_no_tmdb": series_no_tmdb,
+            "latest_movies": latest_movies,
+            "latest_series": latest_series,
+            "latest_drama": latest_drama,
         },
         "top_movies": top_movies,
         "top_episodes": top_episodes,
@@ -200,11 +246,13 @@ def get_dashboard_stats():
 def list_media(table: str, q: str = "", filter_mode: str = "", page: int = 0, limit: int = 20):
     offset = max(0, page) * limit
     if table == "movies":
-        select = "id,title_en,scraped_title,title_ar,year,scraped_year,rate,views,quality,language,category,cover_url,download_720,download_480,download_240,trailer_url,story,duration"
+        select = "id,tmdb_id,title_en,scraped_title,title_ar,year,scraped_year,rate,views,quality,language,category,cover_url,download_720,download_480,download_240,trailer_url,story,duration"
         search_fields = ["title_en", "scraped_title", "title_ar"]
     elif table == "series":
         select = "id,title_en,parsed_title,title_ar,release_year,rate,quality,language,category,cover_url,trailer_url,story,status,number_of_seasons,number_of_episodes"
         search_fields = ["title_en", "parsed_title", "title_ar"]
+    elif filter_mode == "no_tmdb":
+        filters.append("tmdb_id.is.null")
     else:
         return [], 0
 
@@ -311,12 +359,26 @@ def notify_drama_franchise_subscribers(franchise_id: int, added_series_id: int =
     return {"sent": sent, "failed": failed, "total": len(chat_ids), "count": cur_count}
 
 
-def send_broadcast(text: str, target: str = "all", limit: int = 200):
+def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_id: int = 0):
     if not TG_API or not text.strip():
         return {"sent": 0, "failed": 0, "total": 0}
 
+    fid = int(franchise_id or 0)
+
     if target == "subscribers":
         rows = sb_get("/bot_subscriptions?select=chat_id&limit=1000")
+        chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
+    elif target == "franchise":
+        if not fid:
+            return {"sent": 0, "failed": 0, "total": 0, "error": "franchise_id required"}
+        rows = sb_get(f"/franchise_subscriptions?select=chat_id&franchise_id=eq.{fid}&limit=1000")
+        chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
+    elif target == "drama_franchise":
+        if not fid:
+            return {"sent": 0, "failed": 0, "total": 0, "error": "franchise_id required"}
+        rows = drama_admin_get(
+            f"/drama_franchise_subscriptions?select=chat_id&franchise_id=eq.{fid}&limit=1000"
+        )
         chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
     else:
         rows = sb_get(f"/bot_users?select=chat_id&order=last_seen.desc.nullslast&limit={limit}")
