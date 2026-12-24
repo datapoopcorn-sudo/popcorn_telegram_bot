@@ -226,9 +226,9 @@ def get_dashboard_stats():
             "series_no_tmdb": series_no_tmdb,
         },
         "latest": {
-            "latest_movies": latest_movies,
-            "latest_series": latest_series,
-            "latest_drama": latest_drama,
+            "movies": latest_movies,
+            "series": latest_series,
+            "drama": latest_drama,
         },
         "top_movies": top_movies,
         "top_episodes": top_episodes,
