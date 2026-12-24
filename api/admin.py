@@ -225,7 +225,6 @@ def get_dashboard_stats():
             "movies_no_tmdb": movies_no_tmdb,
             "series_no_tmdb": series_no_tmdb,
         },
-        ,
         "latest": {
             "latest_movies": latest_movies,
             "latest_series": latest_series,
@@ -240,29 +239,30 @@ def get_dashboard_stats():
 
 def list_media(table: str, q: str = "", filter_mode: str = "", page: int = 0, limit: int = 20):
     offset = max(0, page) * limit
+    
     if table == "movies":
         select = "id,tmdb_id,title_en,scraped_title,title_ar,year,scraped_year,rate,views,quality,language,category,cover_url,download_720,download_480,download_240,trailer_url,story,duration"
         search_fields = ["title_en", "scraped_title", "title_ar"]
     elif table == "series":
-        select = "id,title_en,parsed_title,title_ar,release_year,rate,quality,language,category,cover_url,trailer_url,story,status,number_of_seasons,number_of_episodes"
+        select = "id,tmdb_id,title_en,parsed_title,title_ar,release_year,rate,quality,language,category,cover_url,trailer_url,story,status,number_of_seasons,number_of_episodes"
         search_fields = ["title_en", "parsed_title", "title_ar"]
-    elif filter_mode == "no_tmdb":
-        filters.append("tmdb_id.is.null")
     else:
         return [], 0
-
+         
     filters = []
     if q:
         eq = quote(f"*{q}*")
         ors = ",".join([f"{f}.ilike.{eq}" for f in search_fields])
         filters.append(f"or=({ors})")
-
+    
     if filter_mode == "no_story":
         filters.append("or=(story.is.null,story.eq.)")
     elif filter_mode == "no_cover":
         filters.append("or=(cover_url.is.null,cover_url.eq.)")
     elif filter_mode == "no_dl" and table == "movies":
         filters.append("and=(download_720.is.null,download_480.is.null,download_240.is.null)")
+    elif filter_mode == "no_tmdb":
+        filters.append("tmdb_id.is.null")
 
     qs = f"?select={select}&order=id.desc&offset={offset}&limit={limit}"
     if filters:
@@ -519,7 +519,7 @@ class handler(BaseHTTPRequestHandler):
                 )
                 series_map = {int(r["id"]): r for r in s_rows if r.get("id") is not None}
                 
-            self._send_json(200, {"ok": True, "franchises": frs, "items": items}, "series_map": series_map)
+            self._send_json(200,{"ok": True, "franchises": frs, "items": items, "series_map": series_map},)
 
         elif action == "drama_series_missing":
             fmode = (qs.get("filter", ["all"])[0] or "all").strip().lower()
