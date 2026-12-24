@@ -677,8 +677,9 @@ class handler(BaseHTTPRequestHandler):
         elif action == "broadcast":
             text = (body.get("text") or "").strip()
             target = (body.get("target") or "all").strip()
+            franchise_id = int(body.get("franchise_id") or 0)
             limit = min(500, max(1, int(body.get("limit") or 200)))
-            result = send_broadcast(text=text, target=target, limit=limit)
+            result = send_broadcast(text=text, target=target, limit=limit, franchise_id=franchise_id)
             self._send_json(200, {"ok": True, "result": result})
 
         elif action == "drama_set_section":
