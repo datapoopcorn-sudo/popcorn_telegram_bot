@@ -224,14 +224,9 @@ def get_dashboard_stats():
             "series_no_cover": series_no_cover,
             "movies_no_tmdb": movies_no_tmdb,
             "series_no_tmdb": series_no_tmdb,
-            "latest_movies": latest_movies,
-            "latest_series": latest_series,
-            "latest_drama": latest_drama,
         },
         ,
         "latest": {
-            "movies_no_tmdb": movies_no_tmdb,
-            "series_no_tmdb": series_no_tmdb,
             "latest_movies": latest_movies,
             "latest_series": latest_series,
             "latest_drama": latest_drama,
@@ -286,7 +281,7 @@ def list_media(table: str, q: str = "", filter_mode: str = "", page: int = 0, li
             total = 0
     return (data if isinstance(data, list) else []), total
 
-def notify_drama_franchise_subscribers(franchise_id: int, added_series_id: int = None, lang_variant: str = None) -> dict:
+def notify_drama_franchise_subscribers(franchise_id: int, added_series_id: int = None, version_tag: str = None) -> dict:
     fid = int(franchise_id)
     if not TG_API or not DRAMA_REST:
         return {"sent": 0, "failed": 0, "total": 0, "reason": "missing_config"}
@@ -315,8 +310,8 @@ def notify_drama_franchise_subscribers(franchise_id: int, added_series_id: int =
     lines = [f"🗂 <b>تمت إضافة مسلسل جديد إلى السلسلة:</b>", f"<b>{franchise_title}</b>"]
     if series_label:
         lines.append(f"📺 المسلسل: <b>{series_label}</b>")
-    if lang_variant:
-        lines.append(f"🎙 النسخة: <b>{lang_variant}</b>")
+    if version_tag:
+        lines.append(f"🎙 النسخة: <b>{version_tag}</b>")
     text = "\n".join(lines)
 
     chat_ids = []
@@ -359,7 +354,7 @@ def notify_drama_franchise_subscribers(franchise_id: int, added_series_id: int =
     return {"sent": sent, "failed": failed, "total": len(chat_ids), "count": cur_count}
 
 
-def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_id: int = 0):
+def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_id: int = None):
     if not TG_API or not text.strip():
         return {"sent": 0, "failed": 0, "total": 0}
 
@@ -368,14 +363,12 @@ def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_i
     if target == "subscribers":
         rows = sb_get("/bot_subscriptions?select=chat_id&limit=1000")
         chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
-    elif target == "franchise":
-        if not fid:
-            return {"sent": 0, "failed": 0, "total": 0, "error": "franchise_id required"}
-        rows = sb_get(f"/franchise_subscriptions?select=chat_id&franchise_id=eq.{fid}&limit=1000")
+    elif target == "franchise" and fid:
+        rows = sb_get(
+            f"/franchise_subscriptions?select=chat_id&franchise_id=eq.{fid}&limit=1000"
+        )
         chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
-    elif target == "drama_franchise":
-        if not fid:
-            return {"sent": 0, "failed": 0, "total": 0, "error": "franchise_id required"}
+    elif target == "drama_franchise" and fid:
         rows = drama_admin_get(
             f"/drama_franchise_subscriptions?select=chat_id&franchise_id=eq.{fid}&limit=1000"
         )
@@ -403,7 +396,6 @@ def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_i
             failed += 1
 
     return {"sent": sent, "failed": failed, "total": len(chat_ids)}
-
 
 class handler(BaseHTTPRequestHandler):
     def _send_json(self, code: int, obj: dict):
@@ -467,6 +459,12 @@ class handler(BaseHTTPRequestHandler):
             )
             self._send_json(200, {"ok": True, "rows": rows})
 
+        elif action == "tmdb_search":
+            q = (qs.get("q", [""])[0] or "").strip()
+            media_type = (qs.get("type", ["movie"])[0] or "movie").strip().lower()
+            rows = tmdb_search_media(query=q, media_type=media_type)
+            self._send_json(200, {"ok": True, "results": rows})
+        
         elif action == "franchises":
             rows = sb_get("/franchises?select=*&order=sort_order.asc,id.desc&limit=200")
             self._send_json(200, {"ok": True, "rows": rows})
@@ -649,6 +647,66 @@ class handler(BaseHTTPRequestHandler):
             ok_res = status in (200, 201)
             self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
 
+        elif action == "tmdb_apply":
+            target_db = (body.get("target") or "movies").strip()
+            row_id = int(body.get("id") or 0)
+            item = body.get("item") or {}
+            if not row_id or not isinstance(item, dict) or not item.get("tmdb_id"):
+                self._send_json(400, {"ok": False, "error": "invalid tmdb_apply parameters"})
+                return
+
+            tmdb_id = int(item["tmdb_id"])
+            release_date = (item.get("release_date") or "").strip() or None
+            year_str = release_date[:4] if release_date and len(release_date) >= 4 else None
+            overview = (item.get("overview") or "").strip() or None
+            poster_url = (item.get("poster_url") or "").strip() or None
+            backdrop_url = (item.get("backdrop_url") or "").strip() or None
+            vote_avg = item.get("vote_average")
+
+            if target_db == "drama_series":
+                patch = {"tmdb_id": tmdb_id}
+                if overview:
+                    patch["story_ar"] = overview
+                if poster_url:
+                    patch["mdb_cover_url"] = poster_url
+                if backdrop_url:
+                    patch["backdrop_url"] = backdrop_url
+                if vote_avg is not None:
+                    patch["tmdb_rating"] = vote_avg
+                res, status = drama_admin_patch(f"/series?id=eq.{row_id}", patch)
+                ok_res = status in (200, 204)
+                self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+                return
+
+            if target_db not in ("movies", "series"):
+                self._send_json(400, {"ok": False, "error": "unsupported target"})
+                return
+
+            patch = {"tmdb_id": tmdb_id}
+            if release_date:
+                patch["release_date"] = release_date
+            if overview:
+                patch["story"] = overview
+            if poster_url:
+                patch["mdb_cover_url"] = poster_url
+            if backdrop_url:
+                patch["backdrop_url"] = backdrop_url
+            if vote_avg is not None:
+                patch["tmdb_rating"] = vote_avg
+            if target_db == "movies" and year_str and year_str.isdigit():
+                patch["year"] = int(year_str)
+            elif target_db == "series" and year_str:
+                patch["release_year"] = year_str
+
+            res, status, _ = http_req(
+                "PATCH",
+                f"{SUPABASE_REST}/{target_db}?id=eq.{row_id}",
+                payload=patch,
+                extra_headers=HEADERS_SB,
+            )
+            ok_res = status in (200, 204)
+            self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+        
         elif action == "delete":
             table = body.get("table")
             row_id = int(body.get("id") or 0)
@@ -677,9 +735,14 @@ class handler(BaseHTTPRequestHandler):
         elif action == "broadcast":
             text = (body.get("text") or "").strip()
             target = (body.get("target") or "all").strip()
-            franchise_id = int(body.get("franchise_id") or 0)
+            franchise_id = body.get("franchise_id")
             limit = min(500, max(1, int(body.get("limit") or 200)))
-            result = send_broadcast(text=text, target=target, limit=limit, franchise_id=franchise_id)
+            result = send_broadcast(
+                text=text,
+                target=target,
+                limit=limit,
+                franchise_id=franchise_id,
+            )
             self._send_json(200, {"ok": True, "result": result})
 
         elif action == "drama_set_section":
@@ -716,14 +779,15 @@ class handler(BaseHTTPRequestHandler):
             if not fid or not sid:
                 self._send_json(400, {"ok": False, "error": "franchise_id and series_id required"})
                 return
-            lang_variant = (body.get("lang_variant") or "").strip() or None
+
+            version_tag = (body.get("version_tag") or body.get("version_tag") or "all").strip() or "all"
             sort_order = int(body.get("sort_order") or 0)
             res, status = drama_admin_post(
                 "/series_franchise_items",
                 {
                     "franchise_id": fid,
                     "series_id": sid,
-                    "lang_variant": lang_variant,
+                    "version_tag": version_tag,
                     "sort_order": sort_order,
                 },
             )
@@ -733,7 +797,7 @@ class handler(BaseHTTPRequestHandler):
                 notify_res = notify_drama_franchise_subscribers(
                     franchise_id=fid,
                     added_series_id=sid,
-                    lang_variant=lang_variant,
+                    version_tag=version_tag,
                 )
             self._send_json(
                 200 if ok_res else status,
