@@ -198,7 +198,7 @@
   <section id="tab-movies" class="hidden">
     <div class="panel">
       <div class="toolbar">
-        <input type="text" id="movieSearch" placeholder="ابحث باسم الفيلم..." onkeydown="if(event.key==='Enter')loadMovies(0)" />
+        <input type="text" id="movieSearch" placeholder="ابحث باسم الفيلم..." oninput="debounceAction('movies', () => loadMovies(0))" onkeydown="if(event.key==='Enter')loadMovies(0)" />
         <select id="movieFilter" onchange="loadMovies(0)">
           <option value="">الكل</option>
 <option value="no_tmdb">بدون TMDB</option>
@@ -218,7 +218,7 @@
   <section id="tab-series" class="hidden">
     <div class="panel">
       <div class="toolbar">
-        <input type="text" id="seriesSearch" placeholder="ابحث باسم المسلسل..." onkeydown="if(event.key==='Enter')loadSeries(0)" />
+        <input type="text" id="seriesSearch" oninput="debounceAction('series', () => loadSeries(0))" placeholder="ابحث باسم المسلسل..." onkeydown="if(event.key==='Enter')loadSeries(0)" />
         <select id="seriesFilter" onchange="loadSeries(0)">
           <option value="">الكل</option>
           <option value="no_tmdb">بدون TMDB</option>
@@ -310,7 +310,7 @@
   <div class="panel">
     <h3>تصنيف وفاحص نواقص مسلسلات الدراما</h3>
     <div class="toolbar">
-      <input type="text" id="dramaSearchInput" placeholder="ابحث عن مسلسل..." onkeydown="if(event.key==='Enter')loadDramaMissing(0)" />
+      <input type="text" id="dramaSearchInput" oninput="debounceAction('drama', () => dramaMode === 'classify' ? loadDramaSeries(dramaUnassignedOnly) : loadDramaMissing(0))" placeholder="ابحث عن مسلسل..." onkeydown="if(event.key==='Enter')loadDramaMissing(0)" />
       <select id="dramaMissingFilter" onchange="loadDramaMissing(0)">
         <option value="all">الكل</option>
         <option value="no_story">بدون وصف</option>
@@ -434,6 +434,12 @@
   let dramaMode = "missing"; // "missing" | "classify"
   let dramaPage = 0;
   window._lastDramaRows = [];
+
+  const _timers = {};
+  function debounceAction(key, fn, delay = 350) {
+    clearTimeout(_timers[key]);
+    _timers[key] = setTimeout(fn, delay);
+  }
 
   function toast(msg) {
     const t = document.getElementById("toast");
@@ -606,6 +612,7 @@ async function loadDramaFranchises() {
           <option value="مدبلج">مدبلج</option>
         </select>
         <input id="fr_ord_${f.id}" type="number" placeholder="ترتيب" value="0" style="width:90px;" />
+        <button class="btn btn-sm" style="margin-right:8px;" onclick="notifyFranchiseManual('drama', ${f.id})">🔔 تنبيه المتابعين</button>
         <button class="btn btn-sm btn-primary" onclick="addDramaFranchiseItem(${f.id})">ربط مسلسل</button>
       </div>
 
@@ -737,6 +744,7 @@ async function deleteDramaFranchiseItem(id) {
           <td style="white-space:nowrap;">
             <button class="btn btn-sm" onclick="loadFranchiseItems(${f.id}, '${esc(f.title)}')">📋 التايم لاين</button>
             <button class="btn btn-sm" onclick="openEditFranchise(window._lastFranchises[${i}])">✏️ تعديل</button>
+            <button class="btn btn-sm" onclick="notifyFranchiseManual('main', ${f.id})">🔔 تنبيه</button>
             <button class="btn btn-sm btn-danger" onclick="delItem('franchises', ${f.id}, loadFranchises)">🗑</button>
           </td>
         </tr>`).join("");
@@ -762,6 +770,21 @@ async function deleteDramaFranchiseItem(id) {
       ["note", "نص رسالة علامة التعجب (اختياري)", "textarea"],
     ], row);
     document.getElementById("editModal").classList.add("open");
+  }
+
+  async function notifyFranchiseManual(source, franchiseId) {
+    if (!confirm("إرسال تنبيه يدوي لمتابعي هذه السلسلة الآن؟")) return;
+    const res = await apiPost({
+      action: "franchise_notify",
+      source,
+      franchise_id: franchiseId,
+    });
+    if (res.ok) {
+      const r = res.result || {};
+      toast(`تم الإرسال: ${r.sent ?? 0} / ${r.total ?? 0} ✅`);
+    } else {
+      toast("فشل إرسال التنبيه ❌");
+    }
   }
 
   async function loadFranchiseItems(fid, title) {
