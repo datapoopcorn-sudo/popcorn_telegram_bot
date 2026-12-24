@@ -599,7 +599,7 @@ class handler(BaseHTTPRequestHandler):
                 )
                 series_map = {int(r["id"]): r for r in s_rows if r.get("id") is not None}
             self._send_json(200, {"ok": True, "items": items, "series_map": series_map})
-        
+            
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
 
