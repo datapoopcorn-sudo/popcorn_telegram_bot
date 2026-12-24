@@ -510,7 +510,16 @@ class handler(BaseHTTPRequestHandler):
         elif action == "drama_franchises":
             frs = drama_admin_get("/series_franchises?select=*&order=sort_order.asc,id.desc")
             items = drama_admin_get("/series_franchise_items?select=*&order=sort_order.asc,id.asc")
-            self._send_json(200, {"ok": True, "franchises": frs, "items": items})
+            s_ids = sorted({int(it["series_id"]) for it in items if it.get("series_id")})
+            series_map = {}
+            if s_ids:
+                id_list = ",".join(str(x) for x in s_ids[:200])
+                s_rows = drama_admin_get(
+                    f"/series?select=id,parsed_title,title_ar,title_en,release_year&id=in.({id_list})"
+                )
+                series_map = {int(r["id"]): r for r in s_rows if r.get("id") is not None}
+                
+            self._send_json(200, {"ok": True, "franchises": frs, "items": items}, "series_map": series_map)
 
         elif action == "drama_series_missing":
             fmode = (qs.get("filter", ["all"])[0] or "all").strip().lower()
