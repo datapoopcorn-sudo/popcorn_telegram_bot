@@ -551,6 +551,7 @@ async function loadDramaMissing(page = 0) {
           ${flags.join(" ")}
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <button class="btn btn-sm" onclick="openMediaPreview(window._lastDramaRows[${i}])">🖼</button>
           <button class="btn btn-sm" onclick="openEditDramaModal(${i})">✏️ تعديل</button>
           <button class="btn btn-sm btn-danger" onclick="deleteDramaSeries(${s.id})">🗑 حذف</button>
           <span class="badge b-info">قسم: ${esc(s.section_type || "غير محدد")}</span>
@@ -596,6 +597,28 @@ async function setDramaSection(seriesId, sectionType) {
     toast("فشل تحديث القسم ❌");
   }
 }
+
+function openMediaPreview(row, fallbackTitle = "معاينة") {
+    const candidates = [
+      ["باكدروب (backdrop_url)", row?.backdrop_url],
+      ["كافر (cover_url)", row?.cover_url],
+      ["كافر السحب / cima4p (mdb_cover_url)", row?.mdb_cover_url],
+    ];
+    const found = candidates.find(([, url]) => url && String(url).trim() !== "");
+    const title = row?.parsed_title || row?.title_en || row?.scraped_title || row?.title_ar || fallbackTitle;
+    document.getElementById("previewTitle").textContent = `🖼 ${title}`;
+    if (!found) {
+      document.getElementById("previewMeta").textContent = "لا توجد صورة متاحة (لا باكدروب ولا كافر)";
+      document.getElementById("previewImg").src = "";
+    } else {
+      document.getElementById("previewMeta").textContent = `المصدر المعروض: ${found[0]}`;
+      document.getElementById("previewImg").src = found[1];
+    }
+    document.getElementById("previewModal").classList.add("open");
+  }
+  function closePreviewModal() {
+    document.getElementById("previewModal").classList.remove("open");
+  }
 
 async function loadDramaFranchises() {
   const res = await apiGet("action=drama_franchises");
@@ -915,6 +938,7 @@ async function deleteDramaFranchiseItem(id) {
           <td>${m.download_720 || m.download_480 || m.download_240 ? '<span class="badge b-ok">روابط</span>' : '<span class="badge b-warn">ناقص</span>'}</td>
           <td style="white-space:nowrap;">
             <button class="btn btn-sm" onclick="openEditModal('movies', window._lastMovies[${i}])">✏️ تعديل</button>
+            <button class="btn btn-sm" onclick="openMediaPreview(window._lastMovies[${i}])">🖼</button>
             <button class="btn btn-sm btn-danger" onclick="delItem('movies', ${m.id}, () => loadMovies(${page}))">🗑</button>
           </td>
         </tr>`).join("");
@@ -938,6 +962,7 @@ async function deleteDramaFranchiseItem(id) {
           <td style="white-space:nowrap;">
             <button class="btn btn-sm" onclick="loadEpisodes(${s.id}, window._lastSeries[${i}].title_en || window._lastSeries[${i}].parsed_title || '')">📂 الحلقات</button>
             <button class="btn btn-sm" onclick="openEditModal('series', window._lastSeries[${i}])">✏️ تعديل</button>
+            <button class="btn btn-sm" onclick="openMediaPreview(window._lastSeries[${i}])">🖼</button>
             <button class="btn btn-sm btn-danger" onclick="delItem('series', ${s.id}, () => loadSeries(${page}))">🗑</button>
           </td>
         </tr>`).join("");
