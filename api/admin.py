@@ -580,6 +580,25 @@ class handler(BaseHTTPRequestHandler):
                     "filter": fmode,
                 },
             )
+
+
+        elif action == "drama_franchise_items":
+            fid = int(qs.get("franchise_id", ["0"])[0] or "0")
+            if not fid:
+                self._send_json(400, {"ok": False, "error": "franchise_id required"})
+                return
+            items = drama_admin_get(
+                f"/series_franchise_items?select=*&franchise_id=eq.{fid}&order=sort_order.asc,id.asc"
+            )
+            s_ids = sorted({int(it["series_id"]) for it in items if it.get("series_id")})
+            series_map = {}
+            if s_ids:
+                id_list = ",".join(str(x) for x in s_ids[:200])
+                s_rows = drama_admin_get(
+                    f"/series?select=id,parsed_title,title_ar,title_en,release_year&id=in.({id_list})"
+                )
+                series_map = {int(r["id"]): r for r in s_rows if r.get("id") is not None}
+            self._send_json(200, {"ok": True, "items": items, "series_map": series_map})
         
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
