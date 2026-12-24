@@ -620,41 +620,76 @@ function openMediaPreview(row, fallbackTitle = "معاينة") {
     document.getElementById("previewModal").classList.remove("open");
   }
 
-async function loadDramaFranchises() {
-  const res = await apiGet("action=drama_franchises");
-  const box = document.getElementById("dramaFranchisesList");
-  if (!res.ok) return;
+const openDramaFranchises = new Set();
 
-  const dramaSeriesMap = {};
-  (window._lastDramaRows || []).forEach(s => { dramaSeriesMap[s.id] = s; });
-  if (res.series_map) {
-    Object.assign(dramaSeriesMap, res.series_map);
+  async function loadDramaFranchises() {
+    const res = await apiGet("action=drama_franchises");
+    const box = document.getElementById("dramaFranchisesList");
+    if (!res.ok) return;
+
+    const franchises = res.franchises || [];
+    if (!franchises.length) {
+      box.innerHTML = '<p style="color:var(--muted);">لا توجد سلاسل مسلسلات</p>';
+      return;
+    }
+
+    box.innerHTML = franchises.map(f => {
+      const isOpen = openDramaFranchises.has(f.id);
+      return `
+        <div style="border:1px solid var(--border);margin-bottom:10px;border-radius:12px;background:var(--card-2);overflow:hidden;">
+          <button type="button" onclick="toggleDramaFranchise(${f.id})"
+            style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:transparent;border:0;color:var(--text);cursor:pointer;font-weight:700;text-align:right;">
+            <span>#${f.id} — ${esc(f.title)}</span>
+            <span id="drama_fr_arrow_${f.id}">${isOpen ? "▲" : "▼"}</span>
+          </button>
+          <div id="drama_fr_body_${f.id}" class="${isOpen ? "" : "hidden"}" style="padding:0 14px 14px 14px;border-top:1px solid var(--border);"></div>
+        </div>
+      `;
+    }).join("");
+
+    for (const fid of openDramaFranchises) {
+      await fetchAndRenderDramaFranchiseBody(fid);
+    }
   }
-  
-  const itemsByFr = {};
-  (res.items || []).forEach(it => {
-    itemsByFr[it.franchise_id] = itemsByFr[it.franchise_id] || [];
-    itemsByFr[it.franchise_id].push(it);
-  });
 
-  box.innerHTML = (res.franchises || []).map(f => `
-    <div style="border:1px solid var(--border);padding:12px;margin-bottom:10px;border-radius:12px;background:var(--card-2);">
-      <b>#${f.id} — ${esc(f.title)}</b>
-      <div class="toolbar" style="margin-top:8px;">
-        <input id="fr_sid_${f.id}" type="number" placeholder="series_id" style="width:120px;" />
-        <select id="fr_lang_${f.id}">
+  async function toggleDramaFranchise(fid) {
+    const bodyEl = document.getElementById(`drama_fr_body_${fid}`);
+    const arrowEl = document.getElementById(`drama_fr_arrow_${fid}`);
+    if (openDramaFranchises.has(fid)) {
+      openDramaFranchises.delete(fid);
+      bodyEl.classList.add("hidden");
+      if (arrowEl) arrowEl.textContent = "▼";
+      return;
+    }
+    openDramaFranchises.add(fid);
+    bodyEl.classList.remove("hidden");
+    if (arrowEl) arrowEl.textContent = "▲";
+    bodyEl.innerHTML = '<p style="color:var(--muted);margin:10px 0;">⏳ جاري التحميل...</p>';
+    await fetchAndRenderDramaFranchiseBody(fid);
+  }
+
+  async function fetchAndRenderDramaFranchiseBody(fid) {
+    const bodyEl = document.getElementById(`drama_fr_body_${fid}`);
+    if (!bodyEl) return;
+    const res = await apiGet(`action=drama_franchise_items&franchise_id=${fid}`);
+    const items = res.items || [];
+    const smap = res.series_map || {};
+
+    bodyEl.innerHTML = `
+      <div class="toolbar" style="margin-top:10px;">
+        <input id="fr_sid_${fid}" type="number" placeholder="series_id" style="width:120px;" />
+        <select id="fr_lang_${fid}">
           <option value="">الكل</option>
           <option value="مترجم">مترجم</option>
           <option value="مدبلج">مدبلج</option>
         </select>
-        <input id="fr_ord_${f.id}" type="number" placeholder="ترتيب" value="0" style="width:90px;" />
-        <button class="btn btn-sm" style="margin-right:8px;" onclick="notifyFranchiseManual('drama', ${f.id})">🔔 تنبيه المتابعين</button>
-        <button class="btn btn-sm btn-primary" onclick="addDramaFranchiseItem(${f.id})">ربط مسلسل</button>
+        <input id="fr_ord_${fid}" type="number" placeholder="ترتيب" value="0" style="width:90px;" />
+        <button class="btn btn-sm" onclick="notifyFranchiseManual('drama', ${fid})">🔔 تنبيه المتابعين</button>
+        <button class="btn btn-sm btn-primary" onclick="addDramaFranchiseItem(${fid})">ربط مسلسل</button>
       </div>
-
       <ul style="margin:6px 0 0 0;padding-right:18px;">
-        ${(itemsByFr[f.id] || []).map(it => {
-          const s = dramaSeriesMap[it.series_id] || {};
+        ${items.map(it => {
+          const s = smap[it.series_id] || {};
           const sTitle = s.parsed_title || s.title_ar || s.title_en || `مسلسل #${it.series_id}`;
           const sYear = s.release_year ? `(${s.release_year})` : "";
           const ver = it.version_tag || it.lang_variant || "all";
@@ -662,14 +697,13 @@ async function loadDramaFranchises() {
             <li style="margin-bottom:4px;">
               <b>${esc(sTitle)}</b> <small style="color:var(--muted);">${esc(sYear)}</small>
               — نسخة: <b>${esc(ver)}</b> (ترتيب ${it.sort_order})
-              <button class="btn btn-sm btn-danger" onclick="deleteDramaFranchiseItem(${it.id})">حذف</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteDramaFranchiseItem(${it.id}, ${fid})">حذف</button>
             </li>
           `;
-        }).join("")}
+        }).join("") || '<li style="color:var(--muted);">لا توجد عناصر مرتبطة</li>'}
       </ul>
-    </div>
-  `).join("") || '<p style="color:var(--muted);">لا توجد سلاسل مسلسلات</p>';
-}
+    `;
+  }
 
 async function createDramaFranchise() {
   const title = document.getElementById("frTitleInput").value.trim();
