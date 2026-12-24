@@ -238,13 +238,20 @@
   <section id="tab-broadcast" class="hidden">
     <div class="panel" style="max-width:650px;">
       <h3>📢 إرسال إشعار جماعي عبر البوت</h3>
-      <div class="field" style="margin-bottom:10px;">
-        <label>الفئة المستهدفة</label>
-        <select id="bcTarget">
-          <option value="all">جميع المستخدمين المسجلين</option>
-          <option value="subscribers">المشتركون في المتابعات فقط</option>
-        </select>
-      </div>
+        <div class="field" style="margin-bottom:10px;">
+            <label>الفئة المستهدفة</label>
+            <select id="bcTarget" onchange="toggleBroadcastFranchise()">
+              <option value="all">جميع المستخدمين المسجلين</option>
+              <option value="subscribers">المشتركون في المتابعات فقط</option>
+              <option value="franchise">متابعو سلسلة معينة (أفلام/مسلسلات)</option>
+              <option value="drama_franchise">متابعو سلسلة دراما (عربي/هندي/تركي)</option>
+            </select>
+          </div>
+          <div class="field hidden" id="bcFranchiseWrap" style="margin-bottom:10px;">
+            <label>اختر السلسلة</label>
+            <select id="bcFranchiseId"></select>
+          </div>
+        
       <div class="field" style="margin-bottom:10px;">
         <label>الحد الأقصى للإرسال في المرة الواحدة</label>
         <input type="number" id="bcLimit" value="100" min="1" max="500" />
@@ -954,10 +961,12 @@ async function deleteDramaFranchiseItem(id) {
     const text = document.getElementById("bcText").value.trim();
     const target = document.getElementById("bcTarget").value;
     const limit = parseInt(document.getElementById("bcLimit").value || "100", 10);
+    const franchise_id = parseInt(document.getElementById("bcFranchiseId")?.value || "0", 10);
+    
     if (!text) return toast("اكتب نص الرسالة أولاً");
     if (!confirm("متأكد إنك عاوز تبعت الرسالة دي؟")) return;
     document.getElementById("bcResult").textContent = "جاري الإرسال...";
-    const res = await apiPost({ action: "broadcast", text, target, limit });
+    const res = await apiPost({ action: "broadcast", text, target, limit, franchise_id });
     if (res.ok) {
       const r = res.result;
       document.getElementById("bcResult").innerHTML =
