@@ -862,6 +862,57 @@ class handler(BaseHTTPRequestHandler):
             res, status = drama_admin_delete(f"/series?id=eq.{sid}")
             ok_res = status in (200, 204)
             self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
+
+        elif action == "franchise_notify":
+            source = (body.get("source") or "drama").strip().lower()
+            fid = int(body.get("franchise_id") or 0)
+            sid = body.get("series_id")
+            if not fid:
+                self._send_json(400, {"ok": False, "error": "franchise_id required"})
+                return
+
+            if source == "drama":
+                res = notify_drama_franchise_subscribers(
+                    franchise_id=fid,
+                    added_series_id=int(sid) if sid else None,
+                )
+                self._send_json(200, {"ok": True, "result": res})
+                return
+
+            subs = sb_get(
+                f"/franchise_subscriptions?select=chat_id&franchise_id=eq.{fid}&limit=1000"
+            )
+            frs_rows = sb_get(f"/franchises?select=title&id=eq.{fid}&limit=1")
+            title = (frs_rows[0].get("title") if frs_rows else None) or f"#{fid}"
+            chat_ids = list({int(r["chat_id"]) for r in subs if r.get("chat_id")})
+            text = f"🗂 <b>تحديث جديد في السلسلة:</b>\n<b>{title}</b>"
+
+            sent = 0
+            failed = 0
+            for cid in chat_ids:
+                r, status, _ = http_req(
+                    "POST",
+                    f"{TG_API}/sendMessage",
+                    payload={
+                        "chat_id": cid,
+                        "text": text,
+                        "parse_mode": "HTML",
+                        "disable_web_page_preview": True,
+                    },
+                )
+                if isinstance(r, dict) and r.get("ok"):
+                    sent += 1
+                else:
+                    failed += 1
+
+            items = sb_get(f"/franchise_items?select=id&franchise_id=eq.{fid}")
+            http_req(
+                "PATCH",
+                f"{SUPABASE_REST}/franchise_subscriptions?franchise_id=eq.{fid}",
+                payload={"last_known_count": len(items)},
+                extra_headers={**HEADERS_SB, "Prefer": "return=minimal"},
+            )
+            self._send_json(200, {"ok": True, "result": {"sent": sent, "failed": failed, "total": len(chat_ids)}})
         
         else:
             self._send_json(400, {"ok": False, "error": "Unknown action"})
