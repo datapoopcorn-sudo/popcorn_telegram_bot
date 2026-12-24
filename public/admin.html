@@ -288,21 +288,14 @@
   <!-- السلاسل -->
   <section id="tab-franchises" class="hidden">
     <div class="panel">
+      <h3>سلاسل الأفلام والمسلسلات</h3>
       <div class="toolbar">
-        <button class="btn btn-primary" onclick="openCreateFranchise()">➕ إضافة سلسلة جديدة</button>
+        <input type="text" id="mainFrTitleInput" placeholder="اسم السلسلة" />
+        <input type="number" id="mainFrOrderInput" placeholder="الترتيب" value="0" style="width:90px;" />
+        <input type="text" id="mainFrNoteInput" placeholder="ملاحظة (اختياري)" />
+        <button class="btn btn-primary" onclick="createMainFranchise()">إضافة سلسلة</button>
       </div>
-      <div class="table-wrap"><table id="franchisesTbl"></table></div>
-    </div>
-
-    <div class="panel hidden" id="frItemsPanel">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-        <h3 id="frItemsTitle" style="margin:0;">عناصر السلسلة</h3>
-        <div style="display:flex;gap:8px;">
-          <button class="btn btn-sm btn-primary" onclick="openAddFranchiseItem()">➕ إضافة فيلم/مسلسل للسلسلة</button>
-          <button class="btn btn-sm" onclick="document.getElementById('frItemsPanel').classList.add('hidden')">إغلاق</button>
-        </div>
-      </div>
-      <div class="table-wrap"><table id="frItemsTbl"></table></div>
+      <div id="mainFranchisesList"></div>
     </div>
   </section>
 
@@ -620,6 +613,28 @@ function openMediaPreview(row, fallbackTitle = "معاينة") {
     document.getElementById("previewModal").classList.remove("open");
   }
 
+
+
+  
+
+  
+
+async function createDramaFranchise() {
+  const title = document.getElementById("frTitleInput").value.trim();
+  const note = document.getElementById("frNoteInput").value.trim();
+  if (!title) return toast("اكتب اسم السلسلة أولاً");
+  const res = await apiPost({ action: "drama_franchise_create", title, note });
+  if (res.ok) {
+    document.getElementById("frTitleInput").value = "";
+    document.getElementById("frNoteInput").value = "";
+    toast("تمت إضافة السلسلة ✅");
+    loadDramaFranchises();
+  } else {
+    toast("فشل إضافة السلسلة ❌");
+  }
+}
+
+
 const openDramaFranchises = new Set();
 
   async function loadDramaFranchises() {
@@ -647,6 +662,7 @@ const openDramaFranchises = new Set();
       `;
     }).join("");
 
+    // لو فيه سلسلة كانت مفتوحة قبل تحديث الصفحة أعد تحميل جسمها فقط
     for (const fid of openDramaFranchises) {
       await fetchAndRenderDramaFranchiseBody(fid);
     }
@@ -655,12 +671,15 @@ const openDramaFranchises = new Set();
   async function toggleDramaFranchise(fid) {
     const bodyEl = document.getElementById(`drama_fr_body_${fid}`);
     const arrowEl = document.getElementById(`drama_fr_arrow_${fid}`);
+    if (!bodyEl) return;
+
     if (openDramaFranchises.has(fid)) {
       openDramaFranchises.delete(fid);
       bodyEl.classList.add("hidden");
       if (arrowEl) arrowEl.textContent = "▼";
       return;
     }
+
     openDramaFranchises.add(fid);
     bodyEl.classList.remove("hidden");
     if (arrowEl) arrowEl.textContent = "▲";
@@ -671,6 +690,7 @@ const openDramaFranchises = new Set();
   async function fetchAndRenderDramaFranchiseBody(fid) {
     const bodyEl = document.getElementById(`drama_fr_body_${fid}`);
     if (!bodyEl) return;
+
     const res = await apiGet(`action=drama_franchise_items&franchise_id=${fid}`);
     const items = res.items || [];
     const smap = res.series_map || {};
@@ -705,50 +725,38 @@ const openDramaFranchises = new Set();
     `;
   }
 
-async function createDramaFranchise() {
-  const title = document.getElementById("frTitleInput").value.trim();
-  const note = document.getElementById("frNoteInput").value.trim();
-  if (!title) return toast("اكتب اسم السلسلة أولاً");
-  const res = await apiPost({ action: "drama_franchise_create", title, note });
-  if (res.ok) {
-    document.getElementById("frTitleInput").value = "";
-    document.getElementById("frNoteInput").value = "";
-    toast("تمت إضافة السلسلة ✅");
-    loadDramaFranchises();
-  } else {
-    toast("فشل إضافة السلسلة ❌");
-  }
-}
+  async function addDramaFranchiseItem(franchiseId) {
+    const series_id = document.getElementById(`fr_sid_${franchiseId}`).value;
+    const lang_variant = document.getElementById(`fr_lang_${franchiseId}`).value;
+    const sort_order = document.getElementById(`fr_ord_${franchiseId}`).value;
+    if (!series_id) return toast("أدخل series_id");
 
-async function addDramaFranchiseItem(franchiseId) {
-  const series_id = document.getElementById(`fr_sid_${franchiseId}`).value;
-  const lang_variant = document.getElementById(`fr_lang_${franchiseId}`).value;
-  const sort_order = document.getElementById(`fr_ord_${franchiseId}`).value;
-  if (!series_id) return toast("أدخل series_id");
-  const res = await apiPost({
-    action: "drama_franchise_add_item",
-    franchise_id: franchiseId,
-    series_id,
-    lang_variant,
-    sort_order,
-  });
-  if (res.ok) {
-    toast("تم الربط ✅");
-    loadDramaFranchises();
-  } else {
-    toast("فشل الربط ❌");
+    const res = await apiPost({
+      action: "drama_franchise_add_item",
+      franchise_id: franchiseId,
+      series_id,
+      version_tag: lang_variant || "all",
+      lang_variant,
+      sort_order,
+    });
+    if (res.ok) {
+      toast("تم الربط ✅");
+      await fetchAndRenderDramaFranchiseBody(franchiseId);
+    } else {
+      toast("فشل الربط ❌");
+    }
   }
-}
 
-async function deleteDramaFranchiseItem(id) {
-  const res = await apiPost({ action: "drama_franchise_delete_item", id });
-  if (res.ok) {
-    toast("تم الحذف ✅");
-    loadDramaFranchises();
-  } else {
-    toast("فشل الحذف ❌");
+  async function deleteDramaFranchiseItem(id, franchiseId) {
+    const res = await apiPost({ action: "drama_franchise_delete_item", id });
+    if (res.ok) {
+      toast("تم الحذف ✅");
+      await fetchAndRenderDramaFranchiseBody(franchiseId);
+    } else {
+      toast("فشل الحذف ❌");
+    }
   }
-}
+
 
   async function doLogin() {
     const k = document.getElementById("adminKeyInput").value.trim();
@@ -799,48 +807,11 @@ async function deleteDramaFranchiseItem(id) {
 
   let activeFranchiseId = null;
 
-  async function loadFranchises() {
-    const res = await apiGet("action=franchises");
-    if (!res.ok) return;
-    window._lastFranchises = res.rows || [];
-    document.getElementById("franchisesTbl").innerHTML =
-      `<tr><th>#</th><th>اسم السلسلة</th><th>الترتيب</th><th>رسالة التعجب</th><th>إجراءات</th></tr>` +
-      window._lastFranchises.map((f, i) => `
-        <tr>
-          <td>${f.id}</td>
-          <td><b>${esc(f.title)}</b></td>
-          <td>${f.sort_order ?? 0}</td>
-          <td>${f.note ? '<span class="badge b-ok">موجودة</span>' : '<span class="badge b-warn">بدون</span>'}</td>
-          <td style="white-space:nowrap;">
-            <button class="btn btn-sm" onclick="loadFranchiseItems(${f.id}, '${esc(f.title)}')">📋 التايم لاين</button>
-            <button class="btn btn-sm" onclick="openEditFranchise(window._lastFranchises[${i}])">✏️ تعديل</button>
-            <button class="btn btn-sm" onclick="notifyFranchiseManual('main', ${f.id})">🔔 تنبيه</button>
-            <button class="btn btn-sm btn-danger" onclick="delItem('franchises', ${f.id}, loadFranchises)">🗑</button>
-          </td>
-        </tr>`).join("");
-  }
+  
 
-  function openCreateFranchise() {
-    currentModal = { mode: "create", table: "franchises", id: null };
-    document.getElementById("modalTitle").textContent = "إضافة سلسلة جديدة";
-    renderModalForm([
-      ["title", "اسم السلسلة", "text"],
-      ["sort_order", "ترتيب الظهور في البوت", "text"],
-      ["note", "نص رسالة علامة التعجب (اختياري)", "textarea"],
-    ], { sort_order: 0 });
-    document.getElementById("editModal").classList.add("open");
-  }
+  
 
-  function openEditFranchise(row) {
-    currentModal = { mode: "update", table: "franchises", id: row.id };
-    document.getElementById("modalTitle").textContent = `تعديل سلسلة #${row.id}`;
-    renderModalForm([
-      ["title", "اسم السلسلة", "text"],
-      ["sort_order", "ترتيب الظهور في البوت", "text"],
-      ["note", "نص رسالة علامة التعجب (اختياري)", "textarea"],
-    ], row);
-    document.getElementById("editModal").classList.add("open");
-  }
+  
 
   async function notifyFranchiseManual(source, franchiseId) {
     if (!confirm("إرسال تنبيه يدوي لمتابعي هذه السلسلة الآن؟")) return;
@@ -857,50 +828,147 @@ async function deleteDramaFranchiseItem(id) {
     }
   }
 
-  async function loadFranchiseItems(fid, title) {
-    activeFranchiseId = fid;
+const openMainFranchises = new Set();
+
+  async function loadFranchises() {
+    const res = await apiGet("action=franchises");
+    const box = document.getElementById("mainFranchisesList");
+    if (!res.ok || !box) return;
+
+    const franchises = res.rows || [];
+    if (!franchises.length) {
+      box.innerHTML = '<p style="color:var(--muted);">لا توجد سلاسل</p>';
+      return;
+    }
+
+    box.innerHTML = franchises.map(f => {
+      const isOpen = openMainFranchises.has(f.id);
+      return `
+        <div style="border:1px solid var(--border);margin-bottom:10px;border-radius:12px;background:var(--card-2);overflow:hidden;">
+          <button type="button" onclick="toggleMainFranchise(${f.id})"
+            style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:transparent;border:0;color:var(--text);cursor:pointer;font-weight:700;text-align:right;">
+            <span>#${f.id} — ${esc(f.title)} <small style="color:var(--muted);">(ترتيب ${f.sort_order ?? 0})</small></span>
+            <span id="main_fr_arrow_${f.id}">${isOpen ? "▲" : "▼"}</span>
+          </button>
+          <div id="main_fr_body_${f.id}" class="${isOpen ? "" : "hidden"}" style="padding:0 14px 14px 14px;border-top:1px solid var(--border);"></div>
+        </div>
+      `;
+    }).join("");
+
+    for (const fid of openMainFranchises) {
+      await fetchAndRenderMainFranchiseBody(fid);
+    }
+  }
+
+  async function toggleMainFranchise(fid) {
+    const bodyEl = document.getElementById(`main_fr_body_${fid}`);
+    const arrowEl = document.getElementById(`main_fr_arrow_${fid}`);
+    if (!bodyEl) return;
+
+    if (openMainFranchises.has(fid)) {
+      openMainFranchises.delete(fid);
+      bodyEl.classList.add("hidden");
+      if (arrowEl) arrowEl.textContent = "▼";
+      return;
+    }
+
+    openMainFranchises.add(fid);
+    bodyEl.classList.remove("hidden");
+    if (arrowEl) arrowEl.textContent = "▲";
+    bodyEl.innerHTML = '<p style="color:var(--muted);margin:10px 0;">⏳ جاري التحميل...</p>';
+    await fetchAndRenderMainFranchiseBody(fid);
+  }
+
+  async function fetchAndRenderMainFranchiseBody(fid) {
+    const bodyEl = document.getElementById(`main_fr_body_${fid}`);
+    if (!bodyEl) return;
+
     const res = await apiGet(`action=franchise_items&franchise_id=${fid}`);
-    if (!res.ok) return;
-    window._lastFrItems = res.rows || [];
-    document.getElementById("frItemsPanel").classList.remove("hidden");
-    document.getElementById("frItemsTitle").textContent = `تايم لاين: ${title}`;
-    document.getElementById("frItemsTbl").innerHTML =
-      `<tr><th>الترتيب</th><th>النوع</th><th>العمل</th><th>إجراءات</th></tr>` +
-      window._lastFrItems.map((it, i) => `
-        <tr>
-          <td>${it.sort_order ?? 0}</td>
-          <td>${it.media_type === "series" ? "مسلسل" : "فيلم"}</td>
-          <td><b>${esc(it.title || "#" + it.media_id)}</b> ${it.year ? `(${esc(it.year)})` : ""}</td>
-          <td>
-            <button class="btn btn-sm" onclick="openEditFranchiseItem(window._lastFrItems[${i}])">✏️</button>
-            <button class="btn btn-sm btn-danger" onclick="delItem('franchise_items', ${it.id}, () => loadFranchiseItems(${fid}, '${esc(title)}'))">🗑</button>
-          </td>
-        </tr>`).join("");
+    const items = res.rows || [];
+
+    bodyEl.innerHTML = `
+      <div class="toolbar" style="margin-top:10px;">
+        <select id="mfr_type_${fid}">
+          <option value="movie">فيلم (movie)</option>
+          <option value="series">مسلسل (series)</option>
+        </select>
+        <input id="mfr_mid_${fid}" type="number" placeholder="media_id" style="width:120px;" />
+        <input id="mfr_ord_${fid}" type="number" placeholder="ترتيب" value="${items.length + 1}" style="width:90px;" />
+        <button class="btn btn-sm btn-primary" onclick="addMainFranchiseItem(${fid})">ربط عمل</button>
+        <button class="btn btn-sm" onclick="notifyFranchiseManual('main', ${fid})">🔔 تنبيه</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteMainFranchise(${fid})">🗑 حذف السلسلة</button>
+      </div>
+      <ul style="margin:6px 0 0 0;padding-right:18px;">
+        ${items.map(it => `
+          <li style="margin-bottom:4px;">
+            <b>${esc(it.title || "#" + it.media_id)}</b>
+            <small style="color:var(--muted);">${it.year ? `(${esc(it.year)})` : ""} — ${it.media_type === "series" ? "مسلسل" : "فيلم"}</small>
+            (ترتيب ${it.sort_order ?? 0})
+            <button class="btn btn-sm btn-danger" onclick="deleteMainFranchiseItem(${it.id}, ${fid})">حذف</button>
+          </li>
+        `).join("") || '<li style="color:var(--muted);">لا توجد عناصر مرتبطة</li>'}
+      </ul>
+    `;
   }
 
-  function openAddFranchiseItem() {
-    if (!activeFranchiseId) return;
-    currentModal = { mode: "create", table: "franchise_items", id: null };
-    document.getElementById("modalTitle").textContent = "إضافة عمل للتايم لاين";
-    renderModalForm([
-      ["franchise_id", "ID السلسلة", "text"],
-      ["media_type", "النوع (movie أو series)", "text"],
-      ["media_id", "ID الفيلم أو المسلسل", "text"],
-      ["sort_order", "الترتيب في التايم لاين", "text"],
-    ], { franchise_id: activeFranchiseId, media_type: "movie", sort_order: (window._lastFrItems || []).length + 1 });
-    document.getElementById("editModal").classList.add("open");
+  async function createMainFranchise() {
+    const title = document.getElementById("mainFrTitleInput").value.trim();
+    const sort_order = parseInt(document.getElementById("mainFrOrderInput").value || "0", 10);
+    const note = document.getElementById("mainFrNoteInput").value.trim() || null;
+    if (!title) return toast("اكتب اسم السلسلة أولاً");
+
+    const res = await apiPost({ action: "create", table: "franchises", fields: { title, sort_order, note } });
+    if (res.ok) {
+      document.getElementById("mainFrTitleInput").value = "";
+      document.getElementById("mainFrNoteInput").value = "";
+      toast("تمت إضافة السلسلة ✅");
+      loadFranchises();
+    } else {
+      toast("فشل إضافة السلسلة ❌");
+    }
   }
 
-  function openEditFranchiseItem(row) {
-    currentModal = { mode: "update", table: "franchise_items", id: row.id };
-    document.getElementById("modalTitle").textContent = `تعديل ترتيب #${row.id}`;
-    renderModalForm([
-      ["media_type", "النوع (movie أو series)", "text"],
-      ["media_id", "ID الفيلم أو المسلسل", "text"],
-      ["sort_order", "الترتيب في التايم لاين", "text"],
-    ], row);
-    document.getElementById("editModal").classList.add("open");
+  async function addMainFranchiseItem(fid) {
+    const media_type = document.getElementById(`mfr_type_${fid}`).value;
+    const media_id = parseInt(document.getElementById(`mfr_mid_${fid}`).value || "0", 10);
+    const sort_order = parseInt(document.getElementById(`mfr_ord_${fid}`).value || "0", 10);
+    if (!media_id) return toast("أدخل media_id");
+
+    const res = await apiPost({
+      action: "create",
+      table: "franchise_items",
+      fields: { franchise_id: fid, media_type, media_id, sort_order },
+    });
+    if (res.ok) {
+      toast("تم الربط ✅");
+      await fetchAndRenderMainFranchiseBody(fid);
+    } else {
+      toast("فشل الربط ❌");
+    }
   }
+
+  async function deleteMainFranchiseItem(itemId, fid) {
+    const res = await apiPost({ action: "delete", table: "franchise_items", id: itemId });
+    if (res.ok) {
+      toast("تم الحذف ✅");
+      await fetchAndRenderMainFranchiseBody(fid);
+    } else {
+      toast("فشل الحذف ❌");
+    }
+  }
+
+  async function deleteMainFranchise(fid) {
+    if (!confirm(`متأكد إنك عاوز تحذف السلسلة #${fid}؟`)) return;
+    const res = await apiPost({ action: "delete", table: "franchises", id: fid });
+    if (res.ok) {
+      openMainFranchises.delete(fid);
+      toast("تم حذف السلسلة ✅");
+      loadFranchises();
+    } else {
+      toast("فشل حذف السلسلة ❌");
+    }
+  }
+  
 
   async function loadStats() {
     const res = await apiGet("action=stats");
