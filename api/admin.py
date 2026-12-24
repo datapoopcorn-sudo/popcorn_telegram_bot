@@ -241,10 +241,10 @@ def list_media(table: str, q: str = "", filter_mode: str = "", page: int = 0, li
     offset = max(0, page) * limit
     
     if table == "movies":
-        select = "id,tmdb_id,title_en,scraped_title,title_ar,year,scraped_year,rate,views,quality,language,category,cover_url,download_720,download_480,download_240,trailer_url,story,duration"
+        select = "id,tmdb_id,title_en,scraped_title,title_ar,year,scraped_year,rate,views,quality,language,category,cover_url,mdb_cover_url,backdrop_url,download_720,download_480,download_240,trailer_url,story,duration"
         search_fields = ["title_en", "scraped_title", "title_ar"]
     elif table == "series":
-        select = "id,tmdb_id,title_en,parsed_title,title_ar,release_year,rate,quality,language,category,cover_url,trailer_url,story,status,number_of_seasons,number_of_episodes"
+        select = "id,tmdb_id,title_en,parsed_title,title_ar,release_year,rate,quality,language,category,cover_url,mdb_cover_url,backdrop_url,trailer_url,story,status,number_of_seasons,number_of_episodes"
         search_fields = ["title_en", "parsed_title", "title_ar"]
     else:
         return [], 0
