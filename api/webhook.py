@@ -4,7 +4,7 @@ import os
 import re
 from http.server import BaseHTTPRequestHandler
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from urllib.request import Request, urlopen
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
@@ -2307,33 +2307,19 @@ def handle_update(update: dict):
         if text.startswith("/start") or text.startswith("/menu"):
             parts = text.split(maxsplit=1)
             arg = parts[1].strip() if len(parts) > 1 else ""
-        
-            # لو /start جاي مع باراميتر مشاركة، افتح العنصر مباشرة بدون القائمة الرئيسية
-            if text.startswith("/start") and arg:
-                if arg.startswith("m_"):
-                    movie_id = arg[2:].strip()
-                    if movie_id:
-                        send_movie_card(chat_id, movie_id)
-                        return
-                elif arg.startswith("s_"):
-                    series_id = arg[2:].strip()
-                    if series_id:
-                        send_series_card(chat_id, series_id)
-                        return
-                elif arg.startswith("d_"):
-                    drama_id = arg[2:].strip()
-                    if drama_id:
-                        send_drama_series_card(chat_id, drama_id)
-                        return
-        
             # في الحالات العادية (/menu أو /start بدون arg أو باراميتر غير معروف)
             tg_post("sendMessage", {
                 "chat_id": int(chat_id),
                 "text": "⌨️ تم تفعيل القائمة السفلية.",
                 "reply_markup": reply_home_keyboard(),
             })
-            
             show_main_menu(chat_id)
+            return
+        elif arg.startswith("ds_") and arg[3:].isdigit():
+            send_drama_series_card(chat_id, int(arg[3:]))
+            return
+        elif arg.startswith("d_") and arg[2:].isdigit():
+            send_drama_series_card(chat_id, int(arg[2:]))
             return
             
         if text == "🏠 القائمة الرئيسية":
@@ -2425,16 +2411,16 @@ def handle_update(update: dict):
             show_my_subscriptions(chat_id, page=int(data.split("_")[2]), message_id=message_id)
 
         elif data.startswith("share_"):
-          answer_callback(cb_id, "تم إرسال الرابط")
-          rest = data.replace("share_", "", 1)
-          if rest.startswith("m_") and rest[2:].isdigit():
-              send_share_link_message(chat_id, f"m_{rest[2:]}", "الفيلم")
-          elif rest.startswith("s_") and rest[2:].isdigit():
-              send_share_link_message(chat_id, f"s_{rest[2:]}", "المسلسل")
-          elif rest.startswith("ep_") and rest[3:].isdigit():
-              send_share_link_message(chat_id, f"ep_{rest[3:]}", "الحلقة")
-          elif rest.startswith("ds_") and rest[3:].isdigit():
-              send_share_link_message(chat_id, f"ds_{rest[3:]}", "المسلسل")
+            answer_callback(cb_id, "تم إرسال الرابط")
+            rest = data.replace("share_", "", 1)
+            if rest.startswith("m_") and rest[2:].isdigit():
+                send_share_link_message(chat_id, f"m_{rest[2:]}", "الفيلم")
+            elif rest.startswith("s_") and rest[2:].isdigit():
+                send_share_link_message(chat_id, f"s_{rest[2:]}", "المسلسل")
+            elif rest.startswith("ep_") and rest[3:].isdigit():
+                send_share_link_message(chat_id, f"ep_{rest[3:]}", "الحلقة")
+            elif rest.startswith("ds_") and rest[3:].isdigit():
+                send_share_link_message(chat_id, f"ds_{rest[3:]}", "المسلسل")
               
         elif data.startswith("unsub_"):
             _, sub_id, pg = data.split("_")
@@ -2700,7 +2686,14 @@ def handle_update(update: dict):
             answer_callback(cb_id)
             parts = data.split("_", 5)
             _, _, section, lang_code, pg, enc_q = parts
-            run_drama_search(chat_id, enc_q, section=section, lang_code=lang_code, page=int(pg), message_id=message_id)
+            run_drama_search(
+                chat_id,
+                unquote(enc_q),
+                section=section,
+                lang_code=lang_code,
+                page=int(pg),
+                message_id=message_id,
+            )
 
         elif data.startswith("drm_card_"):
             answer_callback(cb_id)
