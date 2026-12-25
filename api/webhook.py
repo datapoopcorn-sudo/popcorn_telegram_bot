@@ -2307,7 +2307,21 @@ def handle_update(update: dict):
         if text.startswith("/start") or text.startswith("/menu"):
             parts = text.split(maxsplit=1)
             arg = parts[1].strip() if len(parts) > 1 else ""
-            # في الحالات العادية (/menu أو /start بدون arg أو باراميتر غير معروف)
+
+            if text.startswith("/start") and arg:
+                if arg.startswith("m_") and arg[2:].isdigit():
+                    send_movie_card(chat_id, int(arg[2:]))
+                    return
+                if arg.startswith("s_") and arg[2:].isdigit():
+                    send_series_card(chat_id, int(arg[2:]))
+                    return
+                if arg.startswith("ds_") and arg[3:].isdigit():
+                    send_drama_series_card(chat_id, int(arg[3:]))
+                    return
+                if arg.startswith("d_") and arg[2:].isdigit():
+                    send_drama_series_card(chat_id, int(arg[2:]))
+                    return
+
             tg_post("sendMessage", {
                 "chat_id": int(chat_id),
                 "text": "⌨️ تم تفعيل القائمة السفلية.",
@@ -2315,28 +2329,6 @@ def handle_update(update: dict):
             })
             show_main_menu(chat_id)
             return
-        elif arg.startswith("ds_") and arg[3:].isdigit():
-            send_drama_series_card(chat_id, int(arg[3:]))
-            return
-        elif arg.startswith("d_") and arg[2:].isdigit():
-            send_drama_series_card(chat_id, int(arg[2:]))
-            return
-            
-        if text == "🏠 القائمة الرئيسية":
-            last_mid = RECENT_MESSAGES.get(chat_id)
-            if last_mid:
-                delete_message(chat_id, last_mid)
-            if msg.get("message_id"):
-                delete_message(chat_id, msg["message_id"])
-            show_main_menu(chat_id, delete_prev=False)
-            return
-        elif arg.startswith("ds_") and arg[3:].isdigit():
-            send_drama_series_card(chat_id, int(arg[3:]))
-            return
-        elif arg.startswith("d_") and arg[2:].isdigit():
-            send_drama_series_card(chat_id, int(arg[2:]))
-            return
-
             
         if len(text) < 2:
             send_message(
