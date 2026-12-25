@@ -354,7 +354,7 @@ def notify_drama_franchise_subscribers(franchise_id: int, added_series_id: int =
     return {"sent": sent, "failed": failed, "total": len(chat_ids), "count": cur_count}
 
 
-def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_id: int = None):
+def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_id: int = None, target_chat_id: int = None):
     if not TG_API or not text.strip():
         return {"sent": 0, "failed": 0, "total": 0}
 
@@ -363,6 +363,10 @@ def send_broadcast(text: str, target: str = "all", limit: int = 200, franchise_i
     if target == "subscribers":
         rows = sb_get("/bot_subscriptions?select=chat_id&limit=1000")
         chat_ids = list({int(r["chat_id"]) for r in rows if r.get("chat_id")})[:limit]
+
+    elif target == "user" and target_chat_id:
+        chat_ids = [int(target_chat_id)]
+        
     elif target == "franchise" and fid:
         rows = sb_get(
             f"/franchise_subscriptions?select=chat_id&franchise_id=eq.{fid}&limit=1000"
@@ -761,6 +765,7 @@ class handler(BaseHTTPRequestHandler):
             self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
 
         elif action == "broadcast":
+            target_chat_id=body.get("target_chat_id")
             text = (body.get("text") or "").strip()
             target = (body.get("target") or "all").strip()
             franchise_id = body.get("franchise_id")
