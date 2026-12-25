@@ -1138,20 +1138,9 @@ const openMainFranchises = new Set();
     document.getElementById("editModal").classList.add("open");
   }
 
-  function renderModalForm(defs, row) {
-    document.getElementById("modalFields").innerHTML = defs.map(([k, label, type]) => `
-      <div class="field ${type === "textarea" ? "full" : ""}">
-        <label>${label} (${k})</label>
-        ${type === "textarea"
-          ? `<textarea data-key="${k}" rows="3">${esc(row[k] ?? "")}</textarea>`
-          : `<input type="text" data-key="${k}" value="${esc(row[k] ?? "")}" />`}
-      </div>`).join("");
-  }
-
   function closeModal() {
     document.getElementById("editModal").classList.remove("open");
   }
-
 
   function renderModalForm(defs, row) {
     currentOriginalRow = { ...(row || {}) };
@@ -1239,8 +1228,14 @@ const openMainFranchises = new Set();
 
   async function toggleBroadcastFranchiseSelect() {
     const target = document.getElementById("bcTarget").value;
+    const userWrap = document.getElementById("bcUserWrap");
     const wrap = document.getElementById("bcFranchiseWrap");
     const sel = document.getElementById("bcFranchiseId");
+
+    if (userWrap) {
+      userWrap.classList.toggle("hidden", target !== "user");
+    }
+
     if (target !== "franchise" && target !== "drama_franchise") {
       wrap.classList.add("hidden");
       sel.innerHTML = "";
@@ -1262,22 +1257,35 @@ const openMainFranchises = new Set();
     }
   }
 
-  async function sendBroadcast() {
+ async function sendBroadcast() {
     const text = document.getElementById("bcText").value.trim();
     const target = document.getElementById("bcTarget").value;
+    const target_chat_id = target === "user"
+      ? parseInt(document.getElementById("bcUserId")?.value || "0", 10)
+      : null;
     const franchise_id = (target === "franchise" || target === "drama_franchise")
       ? parseInt(document.getElementById("bcFranchiseId").value || "0", 10)
       : null;
     const limit = parseInt(document.getElementById("bcLimit").value || "100", 10);
 
     if (!text) return toast("اكتب نص الرسالة أولاً");
+    if (target === "user" && !target_chat_id) {
+      return toast("أدخل Chat ID المستخدم أولاً");
+    }
     if ((target === "franchise" || target === "drama_franchise") && !franchise_id) {
       return toast("اختر السلسلة أولاً");
     }
     if (!confirm("متأكد إنك عاوز تبعت الرسالة دي؟")) return;
 
     document.getElementById("bcResult").textContent = "جاري الإرسال...";
-    const res = await apiPost({ action: "broadcast", text, target, franchise_id, limit });
+    const res = await apiPost({
+      action: "broadcast",
+      text,
+      target,
+      target_chat_id,
+      franchise_id,
+      limit,
+    });
     if (res.ok) {
       const r = res.result;
       document.getElementById("bcResult").innerHTML =
@@ -1302,46 +1310,31 @@ const openMainFranchises = new Set();
 
   let currentOriginalRow = {};
 
-  async function searchTmdb() {
-    const q = encodeURIComponent(document.getElementById("tmdbQuery").value.trim());
-    const type = document.getElementById("tmdbType").value;
-    const box = document.getElementById("tmdbResults");
-    if (!q) return toast("اكتب اسم للبحث في TMDB");
-    box.innerHTML = '<p style="color:var(--muted);font-size:12px;">جاري البحث...</p>';
-    const res = await apiGet(`action=tmdb_search&type=${type}&q=${q}`);
-    const list = res.results || [];
-    if (!list.length) {
-      box.innerHTML = '<p style="color:var(--muted);font-size:12px;">لا توجد نتائج</p>';
-      return;
-    }
-    window._tmdbResults = list;
-    box.innerHTML = list.map((r, i) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px;border-bottom:1px solid var(--border);font-size:12px;">
-        <div>
-          <b>${esc(r.title || r.original_title)}</b>
-          <span style="color:var(--muted);">(${esc((r.release_date || "").slice(0, 4) || "-")}) • ID: ${r.tmdb_id}</span>
-        </div>
-        <button class="btn btn-sm btn-primary" type="button" onclick="applyTmdbResult(${i})">تطبيق</button>
-      </div>
-    `).join("");
-  }
+  let _tmdbApplying = false;
 
   async function applyTmdbResult(index) {
+    if (_tmdbApplying) return;
     const item = (window._tmdbResults || [])[index];
     if (!item || !currentModal.id) return;
-    const target = currentModal.table === "drama_series" ? "drama_series" : currentModal.table;
-    const res = await apiPost({
-      action: "tmdb_apply",
-      target,
-      id: currentModal.id,
-      item,
-    });
-    if (res.ok) {
-      toast("تم تحديث بيانات TMDB ✅");
-      closeModal();
-      refreshCurrent();
-    } else {
-      toast("فشل تحديث بيانات TMDB ❌");
+
+    _tmdbApplying = true;
+    try {
+      const target = currentModal.table === "drama_series" ? "drama_series" : currentModal.table;
+      const res = await apiPost({
+        action: "tmdb_apply",
+        target,
+        id: currentModal.id,
+        item,
+      });
+      if (res.ok) {
+        toast("تم تحديث بيانات TMDB ✅");
+        closeModal();
+        refreshCurrent();
+      } else {
+        toast("فشل تحديث بيانات TMDB ❌");
+      }
+    } finally {
+      _tmdbApplying = false;
     }
   }
   
