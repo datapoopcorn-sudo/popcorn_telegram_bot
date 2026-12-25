@@ -200,36 +200,36 @@ def get_dashboard_stats():
     latest_movies = sb_get("/movies?select=id,title_en,scraped_title,year,created_at&order=id.desc&limit=5")
     latest_series = sb_get("/series?select=id,title_en,parsed_title,release_year,created_at&order=id.desc&limit=5")
     latest_eps = drama_admin_get(
-            "/episodes?select=id,series_id,season_number,episode_number,language,created_at"
-            "&order=id.desc&limit=120"
+        "/episodes?select=id,series_id,season_number,episode_number,language,created_at"
+        "&order=id.desc&limit=120"
+    )
+    ordered_sids = []
+    ep_meta_map = {}
+    for ep in latest_eps:
+        sid = ep.get("series_id")
+        if sid is None:
+            continue
+        sid_int = int(sid)
+        if sid_int not in ep_meta_map:
+            ep_meta_map[sid_int] = ep
+            ordered_sids.append(sid_int)
+        if len(ordered_sids) >= 5:
+            break
+
+    latest_drama = []
+    if ordered_sids:
+        id_list = ",".join(str(x) for x in ordered_sids)
+        d_rows = drama_admin_get(
+            f"/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,created_at"
+            f"&id=in.({id_list})"
         )
-        ordered_sids = []
-        ep_meta_map = {}
-        for ep in latest_eps:
-            sid = ep.get("series_id")
-            if sid is None:
-                continue
-            sid_int = int(sid)
-            if sid_int not in ep_meta_map:
-                ep_meta_map[sid_int] = ep
-                ordered_sids.append(sid_int)
-            if len(ordered_sids) >= 5:
-                break
-    
-        latest_drama = []
-        if ordered_sids:
-            id_list = ",".join(str(x) for x in ordered_sids)
-            d_rows = drama_admin_get(
-                f"/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,created_at"
-                f"&id=in.({id_list})"
-            )
-            d_map = {int(r["id"]): r for r in d_rows if r.get("id") is not None}
-            for sid_int in ordered_sids:
-                if sid_int in d_map:
-                    row = dict(d_map[sid_int])
-                    ep = ep_meta_map[sid_int]
-                    row["latest_ep"] = f"S{ep.get('season_number')}E{ep.get('episode_number')}"
-                    latest_drama.append(row)    # أكثر الأعمال متابعة
+        d_map = {int(r["id"]): r for r in d_rows if r.get("id") is not None}
+        for sid_int in ordered_sids:
+            if sid_int in d_map:
+                row = dict(d_map[sid_int])
+                ep = ep_meta_map[sid_int]
+                row["latest_ep"] = f"S{ep.get('season_number')}E{ep.get('episode_number')}"
+                latest_drama.append(row)
     subs_all = sb_get("/bot_subscriptions?select=media_type,media_key,title_en&limit=500")
     sub_counts = {}
     for s in subs_all:
