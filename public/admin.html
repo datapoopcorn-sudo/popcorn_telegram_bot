@@ -261,12 +261,14 @@
         <div class="field" style="margin-bottom:10px;">
           <label>الفئة المستهدفة</label>
           <select id="bcTarget" onchange="toggleBroadcastFranchiseSelect()">
+            <option value="user">مستخدم معين (Chat ID)</option>
             <option value="all">جميع المستخدمين المسجلين</option>
             <option value="subscribers">المشتركون في المتابعات فقط</option>
             <option value="franchise">متابعو سلسلة أفلام/مسلسلات محددة</option>
             <option value="drama_franchise">متابعو سلسلة دراما محددة</option>
           </select>
         </div>
+        <div class="field hidden" id="bcUserWrap" style="margin-bottom:10px;"><label>Chat ID المستخدم</label><input type="number" id="bcUserId" placeholder="مثال: 123456789" /></div>
         <div class="field hidden" id="bcFranchiseWrap" style="margin-bottom:10px;">
           <label>اختر السلسلة</label>
           <select id="bcFranchiseId"></select>
