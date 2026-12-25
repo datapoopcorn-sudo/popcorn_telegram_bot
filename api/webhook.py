@@ -950,26 +950,37 @@ def fetch_drama_list(section: str, lang_code: str, page: int = 0, limit: int = P
 
     if target_lang in ("مترجم", "مدبلج"):
         ep_rows = drama_get(
-            f"/episodes?select=series_id,language,season_number,episode_number,id"
-            f"&language=ilike.{quote(f'*{target_lang}*')}&order=id.desc&limit=400"
+            "/episodes?select=series_id,language,season_number,episode_number,id"
+            "&order=id.desc&limit=400"
         )
         seen_sids = []
+        latest_lang_map = {}
         for ep in ep_rows:
             sid = ep.get("series_id")
-            if sid and sid not in seen_sids:
-                seen_sids.append(sid)
+            if sid is None:
+                continue
+            sid_int = int(sid)
+            if sid_int not in seen_sids:
+                seen_sids.append(sid_int)
+                latest_lang_map[sid_int] = normalize_ep_lang(ep.get("language"))
+    
         if not seen_sids:
             return [], False
-        id_list = ",".join(str(int(x)) for x in seen_sids[:120])
+    
+        id_list = ",".join(str(x) for x in seen_sids[:150])
         rows = drama_get(
             f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
             f"&id=in.({id_list}){sec_qs}&limit=200"
         )
-        row_map = {int(r["id"]): r for r in rows}
-        ordered = [row_map[sid] for sid in seen_sids if int(sid) in row_map]
+        row_map = {int(r["id"]): r for r in rows if r.get("id") is not None}
+        ordered = [row_map[sid] for sid in seen_sids if sid in row_map]
+    
         page_rows = ordered[offset : offset + limit]
         has_more = (offset + limit) < len(ordered)
-        return [{"series": r, "lang": target_lang} for r in page_rows], has_more
+        return [
+            {"series": r, "lang": latest_lang_map.get(int(r["id"]), "الكل")}
+            for r in page_rows
+        ], has_more
 
     base_path = (
         f"/series?select=id,parsed_title,title_ar,title_en,release_year,rate,tmdb_rating,section_type"
