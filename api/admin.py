@@ -765,7 +765,7 @@ class handler(BaseHTTPRequestHandler):
             self._send_json(200 if ok_res else status, {"ok": ok_res, "status": status, "result": res})
 
         elif action == "broadcast":
-            target_chat_id=body.get("target_chat_id")
+            target_chat_id = body.get("target_chat_id")
             text = (body.get("text") or "").strip()
             target = (body.get("target") or "all").strip()
             franchise_id = body.get("franchise_id")
@@ -775,9 +775,10 @@ class handler(BaseHTTPRequestHandler):
                 target=target,
                 limit=limit,
                 franchise_id=franchise_id,
+                target_chat_id=target_chat_id,
             )
             self._send_json(200, {"ok": True, "result": result})
-
+            
         elif action == "drama_set_section":
             sid = int(body.get("series_id") or 0)
             sec = (body.get("section_type") or "").strip().lower()
