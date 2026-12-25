@@ -11,6 +11,12 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 SUPABASE_PROJECT_ID = os.environ.get("SUPABASE_PROJECT_ID", "").strip()
 SUPABASE_API_KEY = os.environ.get("SUPABASE_API_KEY", "").strip()
 
+BOT_USERNAME = os.environ.get("BOT_USERNAME", "popcorn_and_watch_bot").strip().lstrip("@")
+
+def share_url(payload: str) -> str:
+    return f"https://t.me/{BOT_USERNAME}?start={quote(payload)}" if BOT_USERNAME else ""
+
+
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}" if BOT_TOKEN else ""
 SUPABASE_REST = (
     f"https://{SUPABASE_PROJECT_ID}.supabase.co/rest/v1"
@@ -64,7 +70,7 @@ HEADERS_DRAMA = {
     "Prefer": "return=representation",
 }
 
-PAGE_SIZE = 6
+PAGE_SIZE = 10
 MEMORY_MODES = {}
 
 DRAMA_SEARCH_STATE = {}  # {chat_id: {"section": "all|ar|hi|tr", "lang": "all|مترجم|مدبلج"}}
@@ -110,6 +116,13 @@ def delete_message(chat_id: int, message_id: int):
         return
     tg_post("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
 
+
+def reply_home_keyboard() -> dict:
+    return {
+        "keyboard": [[{"text": "🏠 القائمة الرئيسية"}]],
+        "resize_keyboard": True,
+        "is_persistent": True,
+    }
 
 def is_duplicate_action(key: str, cooldown_sec: float = 1.4) -> bool:
     now = time.monotonic()
@@ -492,8 +505,9 @@ def sb_get(path: str) -> list:
 
 
 def register_or_touch_user(chat_id: int, username: str = "", first_name: str = ""):
+    existed = bool(sb_get(f"/bot_users?select=chat_id&chat_id=eq.{int(chat_id)}&limit=1"))
     payload = {
-        "chat_id": chat_id,
+        "chat_id": int(chat_id),
         "username": username or None,
         "first_name": first_name or None,
         "last_seen": "now()",
@@ -504,6 +518,15 @@ def register_or_touch_user(chat_id: int, username: str = "", first_name: str = "
         payload=payload,
         extra_headers={**HEADERS_SB, "Prefer": "resolution=merge-duplicates,return=minimal"},
     )
+    if not existed and ADMIN_CHAT_ID:
+        uname = f"@{esc(username)}" if username else "بدون يوزر"
+        fname = esc(first_name or "مستخدم")
+        for aid in [x.strip() for x in ADMIN_CHAT_ID.split(",") if x.strip()]:
+            tg_post("sendMessage", {
+                "chat_id": int(aid),
+                "text": f"🆕 <b>مستخدم جديد دخل البوت</b>\n👤 الاسم: <b>{fname}</b>\n🔗 اليوزر: {uname}\n🆔 ID: <code>{int(chat_id)}</code>",
+                "parse_mode": "HTML",
+            })
 
 
 def get_user_mode(chat_id: int) -> str:
@@ -840,6 +863,12 @@ def _section_filter_qs(section: str) -> str:
         return "&or=(section_type.eq.tr,section_type.eq.turkish,country.eq.TR)"
     return ""
 
+def drama_section_label(sec: str) -> str:
+    return {
+        "ar": "قسم المسلسلات العربية",
+        "hi": "قسم المسلسلات الهندية",
+        "tr": "قسم المسلسلات التركية",
+    }.get((sec or "").lower(), "قسم المسلسلات")
 
 def show_drama_hub(chat_id: int, message_id: int = None):
     keyboard = {
@@ -873,35 +902,29 @@ def show_drama_hub(chat_id: int, message_id: int = None):
         message_id=message_id,
     )
 
-
 def show_drama_section_menu(chat_id: int, section: str, message_id: int = None):
     set_drama_state(chat_id, section=section, lang="all")
-    sec_label = dict(DRAMA_SECTIONS).get(section, "المسلسلات")
-    keyboard = {
-        "inline_keyboard": [
-            [
-                {"text": "🆕 أحدث الحلقات", "callback_data": f"drm_list_{section}_all_0"},
-            ],
-            [
-                {"text": "🔤 مترجم (بحث/تصفح)", "callback_data": f"drm_list_{section}_sub_0"},
-                {"text": "🎙 مدبلج (بحث/تصفح)", "callback_data": f"drm_list_{section}_dub_0"},
-            ],
-            [
-                {"text": "🔎 تفعيل البحث: مترجم", "callback_data": f"drm_mode_{section}_sub"},
-                {"text": "🔎 تفعيل البحث: مدبلج", "callback_data": f"drm_mode_{section}_dub"},
-            ],
-            [
-                {"text": "🔙 رجوع للأقسام", "callback_data": "drm_hub"},
-            ],
-        ]
-    }
-    send_message(
-        chat_id,
-        f"📺 <b>{sec_label}</b>\nاختر التصفح أو فعّل وضع البحث للنسخة المطلوبة:",
-        reply_markup=keyboard,
-        message_id=message_id,
-    )
-
+    items, has_more = fetch_drama_list(section, "all", page=0, limit=PAGE_SIZE)
+    buttons = []
+    for en in items:
+        r = en["series"]
+        title = pick_drama_title(r)
+        yr = str(r.get("release_year") or "")[:4]
+        tag = ""
+        if section in ("hi", "tr"):
+            v = _get_series_variants(int(r["id"]))
+            if v:
+                tag = f" [{v[0]}]"
+        label = f"📺 {title}{tag}" + (f" ({yr})" if yr else "")
+        buttons.append([{"text": label[:62], "callback_data": f"drm_card_{r['id']}_all"}])
+    nav = []
+    if has_more:
+        nav.append({"text": "التالي ➡️", "callback_data": f"drm_list_{section}_all_1"})
+    if nav:
+        buttons.append(nav)
+    buttons.append([{"text": "🔙 رجوع للأقسام", "callback_data": "drm_hub"}])
+    sec_label = drama_section_label(section)
+    send_message(chat_id, f"📺 <b>{sec_label}</b> — صفحة <b>1</b>:", reply_markup={"inline_keyboard": buttons}, message_id=message_id)
 
 def _lang_code_to_ar(code: str) -> str:
     return {"sub": "مترجم", "dub": "مدبلج"}.get((code or "").lower(), "الكل")
@@ -1062,8 +1085,7 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
     if variant_ar in ("مترجم", "مدبلج"):
         lines.append(f"🎙 النسخة: <b>{esc(variant_ar)}</b>")
     if s.get("section_type"):
-        lines.append(f"🗂 القسم: <b>{esc(s['section_type'])}</b>")
-    if s.get("release_year"):
+        lines.append(f"🗂 القسم: <b>{esc(drama_section_label(s.get('section_type')))}</b>")    if s.get("release_year"):
         lines.append(f"📅 السنة: <b>{esc(s['release_year'])}</b>")
     if s.get("rate") or s.get("tmdb_rating"):
         lines.append(f"⭐ التقييم: <b>{esc(s.get('rate') or s.get('tmdb_rating'))}</b>")
@@ -2222,6 +2244,8 @@ def pick_and_send_random_media(
             extra_action_btn=retry_btn,
         )
 def handle_update(update: dict):
+
+    
     if "message" in update:
         msg = update["message"]
         chat_id = msg["chat"]["id"]
@@ -2239,6 +2263,20 @@ def handle_update(update: dict):
 
         if text.startswith("/start") or text.startswith("/menu"):
             show_main_menu(chat_id)
+
+            parts = text.split(maxsplit=1)
+            if parts[0] in ("/start", "/menu"):
+                arg = parts[1].strip() if len(parts) > 1 else ""
+                if arg.startswith("m_"):
+                    send_movie_card(chat_id, int(arg[2:])); return
+                if arg.startswith("s_"):
+                    send_series_card(chat_id, int(arg[2:])); return
+                if arg.startswith("ep_"):
+                    send_episode_links(chat_id, int(arg[3:]), season_num=1, ep_page=0); return
+                if arg.startswith("ds_"):
+                    send_drama_series_card(chat_id, int(arg[3:]), lang_code="all"); return
+                show_main_menu(chat_id)
+                return
             return
 
         if len(text) < 2:
@@ -2261,6 +2299,15 @@ def handle_update(update: dict):
             )
             return
         run_search_view(chat_id, text, mode=mode, page=0)
+
+        if text == "🏠 القائمة الرئيسية":
+            last_mid = RECENT_MESSAGES.get(chat_id)
+            if last_mid:
+                delete_message(chat_id, last_mid)
+            if msg.get("message_id"):
+                delete_message(chat_id, msg["message_id"])
+            show_main_menu(chat_id, delete_prev=False)
+            return
 
     elif "callback_query" in update:
         cb = update["callback_query"]
@@ -2348,7 +2395,7 @@ def handle_update(update: dict):
                 )
                 latest_tag = f"S{eps[0]['season_number']}E{eps[0]['episode_number']}" if eps else ""
                 now_sub = toggle_subscription(chat_id, "series", mkey, title_en, latest_tag)
-                clear_message_markup(chat_id, message_id)
+                edit_message_reply_markup(chat_id, message_id)
                 answer_callback(cb_id, "تمت متابعة المسلسل 🔔" if now_sub else "تم إلغاء المتابعة 🔕")
             else:
                 answer_callback(cb_id, "غير متاح")
