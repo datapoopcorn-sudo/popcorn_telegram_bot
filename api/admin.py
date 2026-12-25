@@ -195,8 +195,10 @@ def get_dashboard_stats():
     series_no_tmdb = sb_count("series", "tmdb_id.is.null")
     latest_movies = sb_get("/movies?select=id,title_en,scraped_title,year,created_at&order=id.desc&limit=5")
     latest_series = sb_get("/series?select=id,title_en,parsed_title,release_year,created_at&order=id.desc&limit=5")
-    latest_drama = drama_admin_get("/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,created_at&order=id.desc&limit=5")
-
+    latest_drama = drama_admin_get(
+            "/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,created_at"
+            "&order=created_at.desc.nullslast,id.desc&limit=8"
+        )
     # أكثر الأعمال متابعة
     subs_all = sb_get("/bot_subscriptions?select=media_type,media_key,title_en&limit=500")
     sub_counts = {}
