@@ -1311,7 +1311,29 @@ const openMainFranchises = new Set();
   let currentOriginalRow = {};
 
   let _tmdbApplying = false;
-
+async function searchTmdb() {
+    const q = encodeURIComponent(document.getElementById("tmdbQuery").value.trim());
+    const type = document.getElementById("tmdbType").value;
+    const box = document.getElementById("tmdbResults");
+    if (!q) return toast("اكتب اسم للبحث في TMDB");
+    box.innerHTML = '<p style="color:var(--muted);font-size:12px;">جاري البحث...</p>';
+    const res = await apiGet(`action=tmdb_search&type=${type}&q=${q}`);
+    const list = res.results || [];
+    if (!list.length) {
+      box.innerHTML = '<p style="color:var(--muted);font-size:12px;">لا توجد نتائج</p>';
+      return;
+    }
+    window._tmdbResults = list;
+    box.innerHTML = list.map((r, i) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px;border-bottom:1px solid var(--border);font-size:12px;">
+        <div>
+          <b>${esc(r.title || r.original_title)}</b>
+          <span style="color:var(--muted);">(${esc((r.release_date || "").slice(0, 4) || "-")}) • ID: ${r.tmdb_id}</span>
+        </div>
+        <button class="btn btn-sm btn-primary" type="button" onclick="applyTmdbResult(${i})">تطبيق</button>
+      </div>
+    `).join("");
+  }
   async function applyTmdbResult(index) {
     if (_tmdbApplying) return;
     const item = (window._tmdbResults || [])[index];
