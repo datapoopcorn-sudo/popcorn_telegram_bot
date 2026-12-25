@@ -1085,7 +1085,8 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
     if variant_ar in ("مترجم", "مدبلج"):
         lines.append(f"🎙 النسخة: <b>{esc(variant_ar)}</b>")
     if s.get("section_type"):
-        lines.append(f"🗂 القسم: <b>{esc(drama_section_label(s.get('section_type')))}</b>")    if s.get("release_year"):
+        lines.append(f"🗂 القسم: <b>{esc(drama_section_label(s.get('section_type')))}</b>")
+    if s.get("release_year"):
         lines.append(f"📅 السنة: <b>{esc(s['release_year'])}</b>")
     if s.get("rate") or s.get("tmdb_rating"):
         lines.append(f"⭐ التقييم: <b>{esc(s.get('rate') or s.get('tmdb_rating'))}</b>")
@@ -1293,14 +1294,19 @@ def main_menu_markup(chat_id: int = None) -> dict:
         ])
     return {"inline_keyboard": rows}
 
-def show_main_menu(chat_id: int, message_id: int = None):
+def show_main_menu(chat_id: int, message_id: int = None, delete_prev: bool = True):
     set_user_mode(chat_id, "all")
     text = (
         "🍿 <b>أهلاً بك في بوت فشار</b>\n\n"
         "اختر من الأزرار للتصفح أو البحث، أو اكتب اسم الفيلم أو المسلسل مباشرة.\n"
-        "• العناوين بالإنجليزية، والواجهة والوصف والتصنيف بالعربية."
     )
-    send_message(chat_id, text, reply_markup=main_menu_markup(chat_id), message_id=message_id)
+    send_message(
+        chat_id,
+        text,
+        reply_markup=main_menu_markup(chat_id),
+        message_id=message_id,
+        delete_prev=delete_prev,
+    )
 
 def show_categories_menu(chat_id: int, page: int = 0, message_id: int = None):
     start = page * PAGE_SIZE
@@ -2262,23 +2268,40 @@ def handle_update(update: dict):
         )
 
         if text.startswith("/start") or text.startswith("/menu"):
-            show_main_menu(chat_id)
-
             parts = text.split(maxsplit=1)
-            if parts[0] in ("/start", "/menu"):
-                arg = parts[1].strip() if len(parts) > 1 else ""
+            arg = parts[1].strip() if len(parts) > 1 else ""
+        
+            # لو /start جاي مع باراميتر مشاركة، افتح العنصر مباشرة بدون القائمة الرئيسية
+            if text.startswith("/start") and arg:
                 if arg.startswith("m_"):
-                    send_movie_card(chat_id, int(arg[2:])); return
-                if arg.startswith("s_"):
-                    send_series_card(chat_id, int(arg[2:])); return
-                if arg.startswith("ep_"):
-                    send_episode_links(chat_id, int(arg[3:]), season_num=1, ep_page=0); return
-                if arg.startswith("ds_"):
-                    send_drama_series_card(chat_id, int(arg[3:]), lang_code="all"); return
-                show_main_menu(chat_id)
-                return
+                    movie_id = arg[2:].strip()
+                    if movie_id:
+                        send_movie_card(chat_id, movie_id)
+                        return
+                elif arg.startswith("s_"):
+                    series_id = arg[2:].strip()
+                    if series_id:
+                        send_series_card(chat_id, series_id)
+                        return
+                elif arg.startswith("d_"):
+                    drama_id = arg[2:].strip()
+                    if drama_id:
+                        send_drama_series_card(chat_id, drama_id)
+                        return
+        
+            # في الحالات العادية (/menu أو /start بدون arg أو باراميتر غير معروف)
+            show_main_menu(chat_id)
             return
-
+            
+        if text == "🏠 القائمة الرئيسية":
+            last_mid = RECENT_MESSAGES.get(chat_id)
+            if last_mid:
+                delete_message(chat_id, last_mid)
+            if msg.get("message_id"):
+                delete_message(chat_id, msg["message_id"])
+            show_main_menu(chat_id, delete_prev=False)
+            return
+            
         if len(text) < 2:
             send_message(
                 chat_id,
@@ -2299,15 +2322,6 @@ def handle_update(update: dict):
             )
             return
         run_search_view(chat_id, text, mode=mode, page=0)
-
-        if text == "🏠 القائمة الرئيسية":
-            last_mid = RECENT_MESSAGES.get(chat_id)
-            if last_mid:
-                delete_message(chat_id, last_mid)
-            if msg.get("message_id"):
-                delete_message(chat_id, msg["message_id"])
-            show_main_menu(chat_id, delete_prev=False)
-            return
 
     elif "callback_query" in update:
         cb = update["callback_query"]
@@ -2395,7 +2409,7 @@ def handle_update(update: dict):
                 )
                 latest_tag = f"S{eps[0]['season_number']}E{eps[0]['episode_number']}" if eps else ""
                 now_sub = toggle_subscription(chat_id, "series", mkey, title_en, latest_tag)
-                edit_message_reply_markup(chat_id, message_id)
+                clear_message_markup(chat_id, message_id)
                 answer_callback(cb_id, "تمت متابعة المسلسل 🔔" if now_sub else "تم إلغاء المتابعة 🔕")
             else:
                 answer_callback(cb_id, "غير متاح")
