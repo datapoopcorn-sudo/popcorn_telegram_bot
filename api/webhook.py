@@ -205,10 +205,11 @@ def send_message(
         "text": text,
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
+        "reply_markup": reply_home_keyboard(),
     }
     if reply_markup and isinstance(reply_markup, dict) and reply_markup.get("inline_keyboard"):
         payload["reply_markup"] = reply_markup
-
+        
     res = tg_post("sendMessage", payload)
     if res and res.get("ok") and isinstance(res.get("result"), dict):
         new_mid = res["result"].get("message_id")
@@ -258,6 +259,7 @@ def send_photo(
             "photo": str(photo_url).strip(),
             "caption": safe_caption,
             "parse_mode": "HTML",
+            "reply_markup": reply_home_keyboard(),
         }
         if reply_markup and isinstance(reply_markup, dict) and reply_markup.get("inline_keyboard"):
             payload["reply_markup"] = reply_markup
@@ -503,14 +505,15 @@ def sb_get(path: str) -> list:
     res = http_json_request("GET", f"{SUPABASE_REST}{path}", extra_headers=HEADERS_SB)
     return res if isinstance(res, list) else []
 
-
+from datetime import datetime, timezone
 def register_or_touch_user(chat_id: int, username: str = "", first_name: str = ""):
     existed = bool(sb_get(f"/bot_users?select=chat_id&chat_id=eq.{int(chat_id)}&limit=1"))
+    now_iso = datetime.now(timezone.utc).isoformat()
     payload = {
         "chat_id": int(chat_id),
         "username": username or None,
         "first_name": first_name or None,
-        "last_seen": "now()",
+        "last_seen": now_iso,
     }
     http_json_request(
         "POST",
@@ -1111,6 +1114,9 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
             "web_app": {"url": f"{WEBAPP_BASE_URL}/watch.html?type=drama_series&id={series_id}&lang={lang_code}"},
         }
     ])
+    ds_share = share_url(f"ds_{series_id}")
+    if ds_share:
+        buttons.append([{"text": "📤 مشاركة المسلسل", "url": ds_share}])
     buttons.append([{"text": "🔙 قسم المسلسلات", "callback_data": "drm_hub"}])
 
     poster = pick_basic_or_tmdb(s, ["mdb_cover_url", "cover_url"], ["backdrop_url"], "")
@@ -1651,7 +1657,10 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_ac
 
     if extra_action_btn:
         buttons.append([extra_action_btn])
-
+    m_share = share_url(f"m_{movie_id}")
+    if m_share:
+        buttons.append([{"text": "📤 مشاركة الفيلم", "url": m_share}])
+        
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
@@ -1754,7 +1763,10 @@ def send_series_card(
 
     if extra_action_btn:
         buttons.append([extra_action_btn])
-
+    s_share = share_url(f"s_{series_id}")
+    if s_share:
+        buttons.append([{"text": "📤 مشاركة المسلسل", "url": s_share}])
+        
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
@@ -1857,7 +1869,9 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
             "web_app": {"url": f"{WEBAPP_BASE_URL}/watch.html?type=episode&id={ep_id}"},
         }
     ])
-
+    ep_share = share_url(f"ep_{ep_id}")
+    if ep_share:
+        buttons.append([{"text": "📤 مشاركة الحلقة", "url": ep_share}])
     buttons.append([
         {"text": "🔙 رجوع للحلقات", "callback_data": f"season_{ep['series_id']}_{season_num}_{ep_page}"},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
@@ -2290,6 +2304,12 @@ def handle_update(update: dict):
                         return
         
             # في الحالات العادية (/menu أو /start بدون arg أو باراميتر غير معروف)
+            tg_post("sendMessage", {
+                "chat_id": int(chat_id),
+                "text": "⌨️ تم تفعيل القائمة السفلية.",
+                "reply_markup": reply_home_keyboard(),
+            })
+            
             show_main_menu(chat_id)
             return
             
@@ -2609,7 +2629,7 @@ def handle_update(update: dict):
             for en in items:
                 r = en["series"]
                 lv = en["lang"]
-                title = pick_english_title(r, kind="series")
+                title = pick_drama_title(r)
                 yr = str(r.get("release_year") or "")[:4]
                 tag = f" [{lv}]" if lv in ("مترجم", "مدبلج") else ""
                 label = f"📺 {title}{tag}" + (f" ({yr})" if yr else "")
