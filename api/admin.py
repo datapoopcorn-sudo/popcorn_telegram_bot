@@ -132,7 +132,8 @@ def http_req(method: str, url: str, payload=None, extra_headers: dict = None):
 
 
 def sb_count(table: str, filter_qs: str = "") -> int:
-    q = "?select=id&limit=1"
+    pk_col = "chat_id" if table == "bot_users" else "id"
+    q = f"?select={pk_col}&limit=1"
     if filter_qs:
         q += f"&{filter_qs}"
     _, status, cr = http_req(
@@ -140,9 +141,12 @@ def sb_count(table: str, filter_qs: str = "") -> int:
         f"{SUPABASE_REST}/{table}{q}",
         extra_headers={**HEADERS_SB, "Prefer": "count=exact"},
     )
+    if status not in (200, 206):
+        return 0
     if cr and "/" in cr:
         try:
-            return int(cr.split("/")[1])
+            total_part = cr.split("/")[1]
+            return 0 if total_part == "*" else int(total_part)
         except Exception:
             return 0
     return 0
@@ -195,8 +199,37 @@ def get_dashboard_stats():
     series_no_tmdb = sb_count("series", "tmdb_id.is.null")
     latest_movies = sb_get("/movies?select=id,title_en,scraped_title,year,created_at&order=id.desc&limit=5")
     latest_series = sb_get("/series?select=id,title_en,parsed_title,release_year,created_at&order=id.desc&limit=5")
-    latest_drama = drama_admin_get("/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,created_at&order=created_at.desc.nullslast,id.desc&limit=8")
-    # أكثر الأعمال متابعة
+    latest_eps = drama_admin_get(
+            "/episodes?select=id,series_id,season_number,episode_number,language,created_at"
+            "&order=id.desc&limit=120"
+        )
+        ordered_sids = []
+        ep_meta_map = {}
+        for ep in latest_eps:
+            sid = ep.get("series_id")
+            if sid is None:
+                continue
+            sid_int = int(sid)
+            if sid_int not in ep_meta_map:
+                ep_meta_map[sid_int] = ep
+                ordered_sids.append(sid_int)
+            if len(ordered_sids) >= 5:
+                break
+    
+        latest_drama = []
+        if ordered_sids:
+            id_list = ",".join(str(x) for x in ordered_sids)
+            d_rows = drama_admin_get(
+                f"/series?select=id,parsed_title,title_ar,title_en,release_year,section_type,created_at"
+                f"&id=in.({id_list})"
+            )
+            d_map = {int(r["id"]): r for r in d_rows if r.get("id") is not None}
+            for sid_int in ordered_sids:
+                if sid_int in d_map:
+                    row = dict(d_map[sid_int])
+                    ep = ep_meta_map[sid_int]
+                    row["latest_ep"] = f"S{ep.get('season_number')}E{ep.get('episode_number')}"
+                    latest_drama.append(row)    # أكثر الأعمال متابعة
     subs_all = sb_get("/bot_subscriptions?select=media_type,media_key,title_en&limit=500")
     sub_counts = {}
     for s in subs_all:
