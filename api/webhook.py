@@ -2425,17 +2425,17 @@ def handle_update(update: dict):
             show_my_subscriptions(chat_id, page=int(data.split("_")[2]), message_id=message_id)
 
         elif data.startswith("share_"):
-            answer_callback(cb_id, "تم إرسال الرابط")
-                rest = data.replace("share_", "", 1)
-            if rest.startswith("m_") and rest[2:].isdigit():
-                send_share_link_message(chat_id, f"m_{rest[2:]}", "الفيلم")
-            elif rest.startswith("s_") and rest[2:].isdigit():
-                send_share_link_message(chat_id, f"s_{rest[2:]}", "المسلسل")
-            elif rest.startswith("ep_") and rest[3:].isdigit():
-                send_share_link_message(chat_id, f"ep_{rest[3:]}", "الحلقة")
-            elif rest.startswith("ds_") and rest[3:].isdigit():
-                send_share_link_message(chat_id, f"ds_{rest[3:]}", "المسلسل")
-        
+          answer_callback(cb_id, "تم إرسال الرابط")
+          rest = data.replace("share_", "", 1)
+          if rest.startswith("m_") and rest[2:].isdigit():
+              send_share_link_message(chat_id, f"m_{rest[2:]}", "الفيلم")
+          elif rest.startswith("s_") and rest[2:].isdigit():
+              send_share_link_message(chat_id, f"s_{rest[2:]}", "المسلسل")
+          elif rest.startswith("ep_") and rest[3:].isdigit():
+              send_share_link_message(chat_id, f"ep_{rest[3:]}", "الحلقة")
+          elif rest.startswith("ds_") and rest[3:].isdigit():
+              send_share_link_message(chat_id, f"ds_{rest[3:]}", "المسلسل")
+              
         elif data.startswith("unsub_"):
             _, sub_id, pg = data.split("_")
             http_json_request(
