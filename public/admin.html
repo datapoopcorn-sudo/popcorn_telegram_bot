@@ -1019,9 +1019,9 @@ const openMainFranchises = new Set();
         `<tr><td>${s.id}</td><td>${esc(s.title_en || s.parsed_title || "")}</td><td>${esc(s.release_year || "-")}</td></tr>`
       ).join("");
     document.getElementById("latestDramaTbl").innerHTML =
-      `<tr><th>#</th><th>الاسم</th><th>السنة</th><th>القسم</th></tr>` +
+      `<tr><th>#</th><th>الاسم</th><th>آخر حلقة</th><th>القسم</th></tr>` +
       (latest.drama || []).map(s =>
-        `<tr><td>${s.id}</td><td>${esc(s.parsed_title || s.title_ar || s.title_en || "")}</td><td>${esc(s.release_year || "-")}</td><td>${esc(s.section_type || "-")}</td></tr>`
+        `<tr><td>${s.id}</td><td>${esc(s.parsed_title || s.title_ar || s.title_en || "")}</td><td>${esc(s.latest_ep || "-")}</td><td>${esc(s.section_type || "غير مصنف")}</td></tr>`
       ).join("");
   }
 
