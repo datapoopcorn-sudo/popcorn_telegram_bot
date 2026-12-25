@@ -49,6 +49,18 @@ def is_admin(chat_id: int) -> bool:
     return str(int(chat_id)) in admin_ids
 
 
+def send_share_link_message(chat_id: int, payload_code: str, label: str = "العمل"):
+    url = share_url(payload_code)
+    if not url:
+        send_message(chat_id, "❌ تعذر إنشاء رابط المشاركة.", delete_prev=False)
+        return
+    text = (
+        f"🔗 <b>رابط مشاركة {esc(label)}:</b>\n"
+        f"<code>{esc(url)}</code>\n\n"
+        "اضغط على الرابط لنسخه أو أعد توجيه الرسالة."
+    )
+    send_message(chat_id, text, delete_prev=False)
+
 HEADERS_SB = {
     "apikey": SUPABASE_API_KEY,
     "Authorization": f"Bearer {SUPABASE_API_KEY}",
@@ -1127,7 +1139,7 @@ def send_drama_series_card(chat_id: int, series_id: int, lang_code: str = "all",
     ])
     ds_share = share_url(f"ds_{series_id}")
     if ds_share:
-        buttons.append([{"text": "📤 مشاركة المسلسل", "url": ds_share}])
+        buttons.append([{"text": "📤 إرسال رابط المشاركة", "callback_data": "share_ds_" + str(series_id)}])
     buttons.append([{"text": "🔙 قسم المسلسلات", "callback_data": "drm_hub"}])
 
     poster = pick_basic_or_tmdb(s, ["mdb_cover_url", "cover_url"], ["backdrop_url"], "")
@@ -1670,7 +1682,7 @@ def send_movie_card(chat_id: int, movie_id: int, back_cb: str = "home", extra_ac
         buttons.append([extra_action_btn])
     m_share = share_url(f"m_{movie_id}")
     if m_share:
-        buttons.append([{"text": "📤 مشاركة الفيلم", "url": m_share}])
+        buttons.append([{"text": "📤 إرسال رابط المشاركة", "callback_data": "share_m_" + str(movie_id)}])
         
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
@@ -1776,7 +1788,7 @@ def send_series_card(
         buttons.append([extra_action_btn])
     s_share = share_url(f"s_{series_id}")
     if s_share:
-        buttons.append([{"text": "📤 مشاركة المسلسل", "url": s_share}])
+        buttons.append([{"text": "📤 إرسال رابط المشاركة", "callback_data": "share_s_" + str(series_id)}])
         
     buttons.append([
         {"text": "🔙 رجوع", "callback_data": back_cb},
@@ -1882,7 +1894,7 @@ def send_episode_links(chat_id: int, ep_id: int, season_num: int, ep_page: int):
     ])
     ep_share = share_url(f"ep_{ep_id}")
     if ep_share:
-        buttons.append([{"text": "📤 مشاركة الحلقة", "url": ep_share}])
+        buttons.append([{"text": "📤 إرسال رابط المشاركة", "callback_data": "share_ep_" + str(ep_id)}])
     buttons.append([
         {"text": "🔙 رجوع للحلقات", "callback_data": f"season_{ep['series_id']}_{season_num}_{ep_page}"},
         {"text": "🏠 الرئيسية", "callback_data": "home"},
